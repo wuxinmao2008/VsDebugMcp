@@ -153,6 +153,7 @@ public interface IBridgeService
         string? target,
         string? arguments,
         string? workingDirectory,
+        Dictionary<string, string>? environment,
         string? vsInstanceId,
         CancellationToken cancellationToken);
 
@@ -798,6 +799,7 @@ public sealed class BridgeService : IBridgeService
         string? target,
         string? arguments,
         string? workingDirectory,
+        Dictionary<string, string>? environment,
         string? vsInstanceId,
         CancellationToken cancellationToken) =>
         ExecuteAsync(
@@ -809,7 +811,8 @@ public sealed class BridgeService : IBridgeService
                     TimeoutMs = timeoutMs,
                     Target = target,
                     Arguments = arguments,
-                    WorkingDirectory = workingDirectory
+                    WorkingDirectory = workingDirectory,
+                    Environment = environment
                 },
                 cancellationToken),
             cancellationToken);

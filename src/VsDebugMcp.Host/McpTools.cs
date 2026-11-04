@@ -436,6 +436,7 @@ public sealed class McpTools
         [Description("Optional target executable file name or path (e.g. 'SampleCMakeApp.exe' or 'C:/path/to/app.exe').")] string? target = null,
         [Description("Optional command line arguments to pass to the target executable.")] string? arguments = null,
         [Description("Optional working directory for the target executable.")] string? workingDirectory = null,
+        [Description("Optional environment variables dictionary to set for the target executable process.")] Dictionary<string, string>? environment = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
         InvokeAsync(() => _bridgeService.DebuggerStartAsync(
@@ -444,6 +445,7 @@ public sealed class McpTools
             target,
             arguments,
             workingDirectory,
+            environment,
             vsInstanceId,
             cancellationToken));
 

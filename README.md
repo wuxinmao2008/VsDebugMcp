@@ -4,7 +4,7 @@
 [![GitHub Release](https://img.shields.io/github/v/release/wuxinmao2008/VsDebugMcp?color=blue&label=release)](https://github.com/wuxinmao2008/VsDebugMcp/releases)
 [![Visual Studio Support](https://img.shields.io/badge/Visual%20Studio-2017%20%7C%202019%20%7C%202022%20%7C%202026-purple.svg?logo=visualstudio)](https://github.com/wuxinmao2008/VsDebugMcp)
 [![.NET Supported](https://img.shields.io/badge/.NET-8.0%20%7C%20Framework%204.7.2-512BD4.svg?logo=dotnet)](https://github.com/wuxinmao2008/VsDebugMcp)
-[![Tests](https://img.shields.io/badge/tests-339%20passed-brightgreen.svg?logo=githubactions)](https://github.com/wuxinmao2008/VsDebugMcp/actions)
+[![Tests](https://img.shields.io/badge/tests-349%20passed-brightgreen.svg?logo=githubactions)](https://github.com/wuxinmao2008/VsDebugMcp/actions)
 [![License](https://img.shields.io/github/license/wuxinmao2008/VsDebugMcp?color=orange)](LICENSE.txt)
 
 Visual Studio (VS 2017 ~ VS 2026 / VS 15.x ~ 18.x) MCP integration using a shared out-of-process Host and an in-process VSIX Bridge.
@@ -170,10 +170,10 @@ All VSIX projects can be cross-compiled cleanly using the Visual Studio 2026 (VS
 
 ## Validation status
 
-- Automated unit tests: 339/339 PASS (100% across Protocol and Host test suites: 126 Protocol [63 net8.0 + 63 net472], 213 Host).
+- Automated unit tests: 349/349 PASS (100% across Protocol and Host test suites: 136 Protocol [68 net8.0 + 68 net472], 213 Host).
 - Multi-target packaging verification: Both `VsDebugMcp.Vsix.vsix` (64-bit, ~8.2MB) and `VsDebugMcp.Vsix.2019.vsix` (32-bit, ~7.8MB) package cleanly with embedded framework-dependent Host executables.
-- End-to-end online acceptance: Verified in Visual Studio 2026 (VS 18.x) Experimental Instance across the full MCP client → HTTP Host (`127.0.0.1:43260`) → instance router → Named Pipe → VSIX Bridge path across traditional Solutions, modern CMake workspaces, and 71-thread complex deadlock post-mortem crash dumps (`LabVIEW (2).DMP`).
-- Verified capability domains: Solution & CMake workspace structure, file tree discovery, IDE build lifecycle & raw output capture, CMakePresets switching & CMake/Ninja dual-track builds, Debugger F5 launch / target binary launch / break detection / stepping / locals / multi-thread inspection & thread switching / expression evaluation / typed memory reading / deadlock triage, and Test Explorer & CTest discovery / execution / status polling / cancellation / test-driven debugging with smart break landing.
+- End-to-end online acceptance: Verified in Visual Studio 2026 (VS 18.x) Experimental Instance across the full MCP client → HTTP Host (`127.0.0.1:43260`) → instance router → Named Pipe → VSIX Bridge path across traditional Solutions, modern CMake workspaces, 71-thread complex deadlock post-mortem crash dumps (`LabVIEW (2).DMP`), and Native C++/Qt/CUDA toolchain debug sessions with evaluated MSBuild environment injection.
+- Verified capability domains: Solution & CMake workspace structure, file tree discovery, IDE build lifecycle & raw output capture, CMakePresets switching & CMake/Ninja dual-track builds, Debugger F5 launch / target binary launch / break detection / stepping / locals / multi-thread inspection & thread switching / expression evaluation / typed memory reading / deadlock triage / C++ MSBuild debug environment & Qt path evaluation, and Test Explorer & CTest discovery / execution / status polling / cancellation / test-driven debugging with smart break landing.
 
 ## Security and Agent Guardrails
 

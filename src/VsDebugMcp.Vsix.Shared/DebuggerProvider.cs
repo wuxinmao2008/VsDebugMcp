@@ -1355,10 +1355,20 @@ internal sealed class DebuggerProvider
 		});
 	}
 
+	internal Task<DebuggerExecutionResponse> LaunchTargetAsync(
+		string exePath,
+		string? arguments,
+		string? workingDir,
+		bool waitForBreak,
+		int? timeoutMs,
+		CancellationToken cancellationToken) =>
+		LaunchTargetAsync(exePath, arguments, workingDir, null, waitForBreak, timeoutMs, cancellationToken);
+
 	internal async Task<DebuggerExecutionResponse> LaunchTargetAsync(
 		string exePath,
 		string? arguments,
 		string? workingDir,
+		string? environmentBlock,
 		bool waitForBreak,
 		int? timeoutMs,
 		CancellationToken cancellationToken)
@@ -1382,6 +1392,7 @@ internal sealed class DebuggerProvider
 			bstrExe = exePath,
 			bstrCurDir = !string.IsNullOrWhiteSpace(workingDir) ? workingDir : Path.GetDirectoryName(exePath),
 			bstrArg = arguments ?? string.Empty,
+			bstrEnv = environmentBlock,
 			clsidCustom = Microsoft.VisualStudio.VSConstants.DebugEnginesGuids.NativeOnly_guid,
 			fSendStdoutToOutputWindow = 0
 		};
@@ -1437,6 +1448,37 @@ internal sealed class DebuggerProvider
 					$"The debugger is already running (current mode: {GetModeString(debugger.CurrentMode)}). Use continue or step instead.");
 			}
 
+			// Attempt to resolve startup project and VC++ debug settings
+			var startupProj = FindStartupProject(dte);
+			var (vcCmd, vcDir, vcArgs, vcEnv, projectPath) = TryGetVCProjectDebugSettings(startupProj);
+
+			var hasCustomEnv = request.Environment != null && request.Environment.Count > 0;
+			var hasProjectEnv = !string.IsNullOrWhiteSpace(vcEnv);
+			var isQtProject = false;
+			if (!string.IsNullOrEmpty(projectPath) && File.Exists(projectPath))
+			{
+				try
+				{
+					var projText = File.ReadAllText(projectPath);
+					if (projText.IndexOf("QtSettings", StringComparison.OrdinalIgnoreCase) >= 0 ||
+					    projText.IndexOf("QtMsBuild", StringComparison.OrdinalIgnoreCase) >= 0)
+					{
+						isQtProject = true;
+					}
+				}
+				catch { }
+			}
+
+			string? envBlock = null;
+			if (hasCustomEnv || hasProjectEnv || isQtProject)
+			{
+				var baseEnv = DebugEnvironmentHelper.GetCurrentProcessEnvironment();
+				var projectEnvParsed = DebugEnvironmentHelper.ParseEnvironmentLines(vcEnv);
+				var merged = DebugEnvironmentHelper.MergeEnvironment(baseEnv, projectEnvParsed, request.Environment);
+				DebugEnvironmentHelper.EnhanceQtEnvironment(merged, projectPath);
+				envBlock = DebugEnvironmentHelper.BuildWin32EnvironmentBlock(merged);
+			}
+
 			if (!string.IsNullOrWhiteSpace(request.Target))
 			{
 				string target = request.Target!.Trim();
@@ -1477,8 +1519,22 @@ internal sealed class DebuggerProvider
 
 				return await LaunchTargetAsync(
 					resolvedExe!,
-					request.Arguments,
-					request.WorkingDirectory,
+					request.Arguments ?? vcArgs,
+					request.WorkingDirectory ?? vcDir,
+					envBlock,
+					request.WaitForBreak,
+					request.TimeoutMs,
+					cancellationToken);
+			}
+
+			// If target was not specified, but we have a resolved VC++ startup command with custom environment
+			if (!string.IsNullOrWhiteSpace(vcCmd) && File.Exists(vcCmd) && envBlock != null)
+			{
+				return await LaunchTargetAsync(
+					vcCmd!,
+					request.Arguments ?? vcArgs,
+					request.WorkingDirectory ?? vcDir,
+					envBlock,
 					request.WaitForBreak,
 					request.TimeoutMs,
 					cancellationToken);
@@ -1508,6 +1564,191 @@ internal sealed class DebuggerProvider
 		finally
 		{
 			_executionLock.Release();
+		}
+	}
+
+	private static void CollectAllProjects(Project proj, List<Project> result)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		if (proj == null) return;
+		try
+		{
+			if (string.Equals(proj.Kind, "{66A26720-8FB5-11D2-AA7E-00C04F688DDE}", StringComparison.OrdinalIgnoreCase))
+			{
+				if (proj.ProjectItems != null)
+				{
+					foreach (ProjectItem item in proj.ProjectItems)
+					{
+						try
+						{
+							if (item.SubProject != null)
+							{
+								CollectAllProjects(item.SubProject, result);
+							}
+						}
+						catch { }
+					}
+				}
+				return;
+			}
+			result.Add(proj);
+		}
+		catch { }
+	}
+
+	private static Project? FindStartupProject(DTE2 dte)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		try
+		{
+			if (dte.Solution?.SolutionBuild?.StartupProjects is Array startupArray && startupArray.Length > 0)
+			{
+				var startupName = startupArray.GetValue(0) as string;
+				if (!string.IsNullOrWhiteSpace(startupName))
+				{
+					var allProjects = new List<Project>();
+					foreach (Project p in dte.Solution.Projects)
+					{
+						CollectAllProjects(p, allProjects);
+					}
+
+					return allProjects.Find(p =>
+					{
+						try
+						{
+							return string.Equals(p.UniqueName, startupName, StringComparison.OrdinalIgnoreCase)
+								|| string.Equals(p.Name, startupName, StringComparison.OrdinalIgnoreCase)
+								|| (!string.IsNullOrEmpty(p.FullName) && (
+									string.Equals(p.FullName, startupName, StringComparison.OrdinalIgnoreCase) ||
+									string.Equals(Path.GetFileName(p.FullName), startupName, StringComparison.OrdinalIgnoreCase) ||
+									string.Equals(Path.GetFileNameWithoutExtension(p.FullName), startupName, StringComparison.OrdinalIgnoreCase)));
+						}
+						catch { return false; }
+					});
+				}
+			}
+		}
+		catch { }
+		return null;
+	}
+
+	private static object? GetComProperty(object? target, string propertyName)
+	{
+		if (target == null) return null;
+		try
+		{
+			return target.GetType().InvokeMember(
+				propertyName,
+				System.Reflection.BindingFlags.GetProperty,
+				null,
+				target,
+				null,
+				CultureInfo.InvariantCulture);
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	private static object? InvokeComMethod(object? target, string methodName, params object[] args)
+	{
+		if (target == null) return null;
+		try
+		{
+			return target.GetType().InvokeMember(
+				methodName,
+				System.Reflection.BindingFlags.InvokeMethod,
+				null,
+				target,
+				args,
+				CultureInfo.InvariantCulture);
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	private static (string? command, string? workingDir, string? arguments, string? environment, string? projectFilePath) TryGetVCProjectDebugSettings(Project? project)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		if (project == null) return (null, null, null, null, null);
+
+		string? projectPath = null;
+		try { projectPath = project.FullName; } catch { }
+
+		try
+		{
+			var vcProj = project.Object;
+			if (vcProj == null)
+			{
+				return (null, null, null, null, projectPath);
+			}
+
+			var vcConfig = GetComProperty(vcProj, "ActiveConfiguration");
+			if (vcConfig == null)
+			{
+				return (null, null, null, null, projectPath);
+			}
+
+			var debugSettings = GetComProperty(vcConfig, "DebugSettings");
+			if (debugSettings == null)
+			{
+				return (null, null, null, null, projectPath);
+			}
+
+			string? rawCmd = GetComProperty(debugSettings, "Command") as string;
+			string? rawArgs = GetComProperty(debugSettings, "CommandArguments") as string;
+			string? rawDir = GetComProperty(debugSettings, "WorkingDirectory") as string;
+			string? rawEnv = GetComProperty(debugSettings, "Environment") as string;
+
+			string? evalCmd = rawCmd;
+			string? evalArgs = rawArgs;
+			string? evalDir = rawDir;
+			string? evalEnv = rawEnv;
+
+			try
+			{
+				if (!string.IsNullOrEmpty(rawCmd))
+				{
+					evalCmd = InvokeComMethod(vcConfig, "Evaluate", rawCmd) as string;
+				}
+			}
+			catch { }
+
+			try
+			{
+				if (!string.IsNullOrEmpty(rawArgs))
+				{
+					evalArgs = InvokeComMethod(vcConfig, "Evaluate", rawArgs) as string;
+				}
+			}
+			catch { }
+
+			try
+			{
+				if (!string.IsNullOrEmpty(rawDir))
+				{
+					evalDir = InvokeComMethod(vcConfig, "Evaluate", rawDir) as string;
+				}
+			}
+			catch { }
+
+			try
+			{
+				if (!string.IsNullOrEmpty(rawEnv))
+				{
+					evalEnv = InvokeComMethod(vcConfig, "Evaluate", rawEnv) as string;
+				}
+			}
+			catch { }
+
+			return (evalCmd, evalDir, evalArgs, evalEnv, projectPath);
+		}
+		catch
+		{
+			return (null, null, null, null, projectPath);
 		}
 	}
 

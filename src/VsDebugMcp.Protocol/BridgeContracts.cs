@@ -540,6 +540,9 @@ public sealed class DebuggerStartRequest
 
     [DataMember(Name = "workingDirectory", Order = 5, EmitDefaultValue = false)]
     public string? WorkingDirectory { get; set; }
+
+    [DataMember(Name = "environment", Order = 6, EmitDefaultValue = false)]
+    public Dictionary<string, string>? Environment { get; set; }
 }
 
 [DataContract]

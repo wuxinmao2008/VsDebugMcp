@@ -5,6 +5,28 @@ All notable changes to the "VsDebugMcp" extension will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.29.0] - 2026-11-04
+
+### Added
+- **C++/Qt/CUDA 调试环境变量动态展开与 Win32 环境块无缝注入体系 (Phase 8F / 调试环境变量生态增强)**:
+  - **调试环境变量自定义注入通道 (`vs_debugger_start` 协议增强)**:
+    - 在 `DebuggerStartRequest` 与 `vs_debugger_start` MCP 工具中新增可选 `environment` 字典入参，允许外部 Agent 显式注入或覆盖调试目标进程的环境变量。
+  - **VCProject MSBuild 宏主动求值与调试配置提取**:
+    - 基于原生 COM `IDispatch` 反射（`Type.InvokeMember`）安全提取 `VCProject.ActiveConfiguration.DebugSettings`。
+    - 强制调用 `vcConfig.Evaluate(...)` 对 `Command` (`$(TargetPath)`)、`WorkingDirectory`、`CommandArguments` 及 `Environment` (`LocalDebuggerEnvironment`) 中的 MSBuild 宏（如 `$(QtDllPath)`、`$(ProjectDir)`、`$(SolutionDir)`）进行求值展开，彻底杜绝无头/自动化调用下的宏字面量丢失问题。
+    - 纯原生反射解耦对 `Microsoft.CSharp` / `dynamic` 运行时的依赖，免除 VS 版本锁并完全消除 CS0656 编译器限制。
+  - **Qt/复杂生态感知增强与路径补齐 (Fall-through)**:
+    - 针对包含 `QtSettings`、`QtMsBuild` 或引用 Qt 模块的工程，检测求值后的环境变量。
+    - 若 `$(QtDllPath)` 求值为空或 PATH 缺失 Qt 运行时，自动探测系统环境中的 `QTDIR` / `QT_ROOT` / `QTDIR64` 并前置补齐至 `PATH`，同时替换未展开的 `$(QtDllPath)` 宏字面量。
+  - **Win32 标准双 Null 环境块合成 (`DebugEnvironmentHelper`)**:
+    - 严格遵循 Win32 `CreateProcess` 规范：以 devenv 宿主进程基准环境为底座，安全展开 `%PATH%` 等环境引用，合并工程求值环境与外部自定义环境，并按大小写不敏感键名排序组装为 `KEY=VALUE\0...KEY_N=VALUE_N\0\0`（双 Null 结尾）。
+    - 显式传递至 `VsDebugTargetInfo.bstrEnv`，确保子进程完整继承基础系统环境并获得目标扩展 DLL 依赖。
+  - **F5 活动工程默认注入与向下兼容**:
+    - 在调用 `vs_debugger_start` 且未指定 target 时，若活动工程配置了调试环境变量或属于 Qt 工程，自动以求值后的可执行文件和完整环境块启动；非 C++ 项目则平滑走原生 VS 命令分发。
+    - 提供 6 参数与 7 参数 `LaunchTargetAsync` 重载，100% 保持对 `TestExplorerProvider` 等已有模块的兼容。
+  - **全量单元测试与跨框架验证**:
+    - 新增 `DebugEnvironmentHelperTests.cs`，总单元测试数扩充至 **349 项**（Protocol: 136 项，Host: 213 项），跨 `.NET 8` 与 `.NET Framework 4.7.2` 全量 100% PASS。
+
 ## [0.1.28.0] - 2026-10-21
 
 ### Added
