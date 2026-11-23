@@ -371,6 +371,15 @@ public sealed class StackFrameInfo
 
     [DataMember(Name = "userCode", Order = 8, EmitDefaultValue = false)]
     public bool? UserCode { get; set; }
+
+    [DataMember(Name = "instructionPointer", Order = 9, EmitDefaultValue = false)]
+    public string? InstructionPointer { get; set; }
+
+    [DataMember(Name = "stackPointer", Order = 10, EmitDefaultValue = false)]
+    public string? StackPointer { get; set; }
+
+    [DataMember(Name = "returnAddress", Order = 11, EmitDefaultValue = false)]
+    public string? ReturnAddress { get; set; }
 }
 
 [DataContract]
@@ -387,6 +396,9 @@ public sealed class DebuggerGetCallStackRequest
 
     [DataMember(Name = "collapseExternal", Order = 4, EmitDefaultValue = false)]
     public bool? CollapseExternal { get; set; }
+
+    [DataMember(Name = "compact", Order = 5, EmitDefaultValue = false)]
+    public bool? Compact { get; set; }
 }
 
 [DataContract]
@@ -1502,6 +1514,9 @@ public sealed class DebuggerGetModulesRequest
 
     [DataMember(Name = "maxCount", Order = 5, EmitDefaultValue = false)]
     public int? MaxCount { get; set; }
+
+    [DataMember(Name = "compact", Order = 6, EmitDefaultValue = false)]
+    public bool? Compact { get; set; }
 }
 
 [DataContract]
@@ -2103,6 +2118,41 @@ public sealed class DebuggerReadMemoryRequest
 
     [DataMember(Name = "vsInstanceId", Order = 3, EmitDefaultValue = false)]
     public string? VsInstanceId { get; set; }
+
+    [DataMember(Name = "displayFormat", Order = 4, EmitDefaultValue = false)]
+    public string? DisplayFormat { get; set; }
+}
+
+[DataContract]
+public sealed class MemoryPointerEntry
+{
+    [DataMember(Name = "offset", Order = 1)]
+    public string Offset { get; set; } = string.Empty;
+
+    [DataMember(Name = "address", Order = 2)]
+    public string Address { get; set; } = string.Empty;
+
+    [DataMember(Name = "valueHex", Order = 3)]
+    public string ValueHex { get; set; } = string.Empty;
+
+    [DataMember(Name = "resolvedSymbol", Order = 4, EmitDefaultValue = false)]
+    public string? ResolvedSymbol { get; set; }
+}
+
+[DataContract]
+public sealed class MemoryUtf16StringEntry
+{
+    [DataMember(Name = "offset", Order = 1)]
+    public string Offset { get; set; } = string.Empty;
+
+    [DataMember(Name = "address", Order = 2)]
+    public string Address { get; set; } = string.Empty;
+
+    [DataMember(Name = "length", Order = 3)]
+    public int Length { get; set; }
+
+    [DataMember(Name = "text", Order = 4)]
+    public string Text { get; set; } = string.Empty;
 }
 
 [DataContract]
@@ -2120,16 +2170,16 @@ public sealed class DebuggerReadMemoryResponse
     [DataMember(Name = "byteCount", Order = 4)]
     public int ByteCount { get; set; }
 
-    [DataMember(Name = "hexBytes", Order = 5)]
+    [DataMember(Name = "hexBytes", Order = 5, EmitDefaultValue = false)]
     public string HexBytes { get; set; } = string.Empty;
 
-    [DataMember(Name = "hexDump", Order = 6)]
+    [DataMember(Name = "hexDump", Order = 6, EmitDefaultValue = false)]
     public string HexDump { get; set; } = string.Empty;
 
-    [DataMember(Name = "asciiRepresentation", Order = 7)]
+    [DataMember(Name = "asciiRepresentation", Order = 7, EmitDefaultValue = false)]
     public string AsciiRepresentation { get; set; } = string.Empty;
 
-    [DataMember(Name = "base64Data", Order = 8)]
+    [DataMember(Name = "base64Data", Order = 8, EmitDefaultValue = false)]
     public string Base64Data { get; set; } = string.Empty;
 
     [DataMember(Name = "warnings", Order = 9)]
@@ -2140,6 +2190,18 @@ public sealed class DebuggerReadMemoryResponse
 
     [DataMember(Name = "readSource", Order = 11, EmitDefaultValue = false)]
     public string? ReadSource { get; set; }
+
+    [DataMember(Name = "pointers", Order = 12, EmitDefaultValue = false)]
+    public List<MemoryPointerEntry>? Pointers { get; set; }
+
+    [DataMember(Name = "pointersFormattedText", Order = 13, EmitDefaultValue = false)]
+    public string? PointersFormattedText { get; set; }
+
+    [DataMember(Name = "utf16Strings", Order = 14, EmitDefaultValue = false)]
+    public List<MemoryUtf16StringEntry>? Utf16Strings { get; set; }
+
+    [DataMember(Name = "utf16FormattedText", Order = 15, EmitDefaultValue = false)]
+    public string? Utf16FormattedText { get; set; }
 }
 
 [DataContract]
@@ -2262,6 +2324,9 @@ public sealed class DebuggerGetDisassemblyResponse
 
     [DataMember(Name = "warnings", Order = 9)]
     public List<BridgeWarning> Warnings { get; set; } = new();
+
+    [DataMember(Name = "readSource", Order = 10, EmitDefaultValue = false)]
+    public string? ReadSource { get; set; }
 }
 
 [DataContract]
@@ -2307,6 +2372,9 @@ public sealed class DebuggerGetRegistersRequest
 
     [DataMember(Name = "vsInstanceId", Order = 2, EmitDefaultValue = false)]
     public string? VsInstanceId { get; set; }
+
+    [DataMember(Name = "frameIndex", Order = 3, EmitDefaultValue = false)]
+    public int? FrameIndex { get; set; }
 }
 
 [DataContract]
@@ -2356,6 +2424,59 @@ public sealed class DebuggerGetRegistersResponse
     public Dictionary<string, bool> FlagBits { get; set; } = new();
 
     [DataMember(Name = "warnings", Order = 11)]
+    public List<BridgeWarning> Warnings { get; set; } = new();
+
+    [DataMember(Name = "frameIndex", Order = 12, EmitDefaultValue = false)]
+    public int? FrameIndex { get; set; }
+}
+
+[DataContract]
+public sealed class DebuggerResolveSymbolRequest
+{
+    [DataMember(Name = "address", Order = 1)]
+    public string Address { get; set; } = string.Empty;
+
+    [DataMember(Name = "vsInstanceId", Order = 2, EmitDefaultValue = false)]
+    public string? VsInstanceId { get; set; }
+}
+
+[DataContract]
+public sealed class DebuggerResolveSymbolResponse
+{
+    [DataMember(Name = "vsInstanceId", Order = 1)]
+    public string VsInstanceId { get; set; } = string.Empty;
+
+    [DataMember(Name = "address", Order = 2)]
+    public string Address { get; set; } = string.Empty;
+
+    [DataMember(Name = "module", Order = 3, EmitDefaultValue = false)]
+    public string? Module { get; set; }
+
+    [DataMember(Name = "modulePath", Order = 4, EmitDefaultValue = false)]
+    public string? ModulePath { get; set; }
+
+    [DataMember(Name = "moduleBase", Order = 5, EmitDefaultValue = false)]
+    public string? ModuleBase { get; set; }
+
+    [DataMember(Name = "offset", Order = 6, EmitDefaultValue = false)]
+    public string? Offset { get; set; }
+
+    [DataMember(Name = "nearestExportSymbol", Order = 7, EmitDefaultValue = false)]
+    public string? NearestExportSymbol { get; set; }
+
+    [DataMember(Name = "mangledExportSymbol", Order = 8, EmitDefaultValue = false)]
+    public string? MangledExportSymbol { get; set; }
+
+    [DataMember(Name = "symbolOffset", Order = 9, EmitDefaultValue = false)]
+    public string? SymbolOffset { get; set; }
+
+    [DataMember(Name = "formattedSymbol", Order = 10, EmitDefaultValue = false)]
+    public string? FormattedSymbol { get; set; }
+
+    [DataMember(Name = "source", Order = 11, EmitDefaultValue = false)]
+    public string? Source { get; set; }
+
+    [DataMember(Name = "warnings", Order = 12)]
     public List<BridgeWarning> Warnings { get; set; } = new();
 }
 

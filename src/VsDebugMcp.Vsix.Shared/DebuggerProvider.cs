@@ -962,7 +962,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode != dbgDebugMode.dbgBreakMode)
 		{
@@ -980,6 +980,8 @@ internal sealed class DebuggerProvider
 		var maxFrames = Clamp(request.MaxFrames ?? DefaultMaxFrames, 1, MaxAllowedFrames);
 		var threadName = thread.Name ?? string.Empty;
 		var threadId = thread.ID;
+		var dumpPath = GetActiveDumpFilePath(dte, debugger);
+		var unwoundFrames = TryUnwindCallStackForThread(dte, debugger, dumpPath, threadId, MaxAllowedFrames);
 
 		var totalFrames = 0;
 		int? firstUserFrameIndex = null;
@@ -1002,6 +1004,33 @@ internal sealed class DebuggerProvider
 					}
 
 					var frameInfo = ReadStackFrame(frame, frameIndex);
+					if (frameIndex < unwoundFrames.Count)
+					{
+						var uf = unwoundFrames[frameIndex];
+						if (uf.InstructionPointer > 0)
+						{
+							frameInfo.InstructionPointer = $"0x{uf.InstructionPointer:X16}";
+						}
+						if (uf.StackPointer > 0)
+						{
+							frameInfo.StackPointer = $"0x{uf.StackPointer:X16}";
+						}
+						if (uf.ReturnAddress > 0)
+						{
+							frameInfo.ReturnAddress = $"0x{uf.ReturnAddress:X16}";
+						}
+					}
+					else if (frameIndex == 0)
+					{
+						var ip = TryResolveAddressExpression(debugger, "@rip");
+						if (ip == 0) ip = TryResolveAddressExpression(debugger, "rip");
+						if (ip > 0) frameInfo.InstructionPointer = $"0x{ip:X16}";
+
+						var sp = TryResolveAddressExpression(debugger, "@rsp");
+						if (sp == 0) sp = TryResolveAddressExpression(debugger, "rsp");
+						if (sp > 0) frameInfo.StackPointer = $"0x{sp:X16}";
+					}
+
 					var isExt = IsExternalFrame(frameInfo);
 					if (!isExt)
 					{
@@ -1087,6 +1116,22 @@ internal sealed class DebuggerProvider
 			for (var i = 0; i < rawFrames.Count && i < maxFrames; i++)
 			{
 				frames.Add(rawFrames[i]);
+			}
+		}
+
+		if (request.Compact == true)
+		{
+			foreach (var f in frames)
+			{
+				if (!string.IsNullOrWhiteSpace(f.Module))
+				{
+					f.Module = Path.GetFileName(f.Module);
+				}
+				if (!string.IsNullOrWhiteSpace(f.FileName))
+				{
+					f.FileName = Path.GetFileName(f.FileName);
+				}
+				f.Language = null;
 			}
 		}
 
@@ -2172,40 +2217,78 @@ internal sealed class DebuggerProvider
 			throw new DebuggerProviderException(BridgeErrorCodes.MemoryReadFailed, reason);
 		}
 
-		// Format representations
-		var hexBytes = string.Join(" ", buffer.Select(b => b.ToString("X2")));
-		var base64Data = Convert.ToBase64String(buffer);
-		var asciiRep = new string(buffer.Select(b => b >= 32 && b <= 126 ? (char)b : '.').ToArray());
-		var utf16Preview = MinidumpParser.ExtractUtf16Preview(buffer);
+		var displayFormat = (request.DisplayFormat ?? string.Empty).Trim().ToLowerInvariant();
+		var wantPointers = displayFormat == "pointers" || displayFormat == "all";
+		var wantUtf16 = displayFormat == "utf16" || displayFormat == "all";
+		var wantHex = string.IsNullOrEmpty(displayFormat) || displayFormat == "hex" || displayFormat == "default" || displayFormat == "all";
 
-		var sb = new StringBuilder();
-		for (int i = 0; i < buffer.Length; i += 16)
+		List<MemoryPointerEntry>? pointers = null;
+		string? pointersFormatted = null;
+		if (wantPointers)
 		{
-			var lineAddr = resolvedAddr + (ulong)i;
-			var lineBytesCount = Math.Min(16, buffer.Length - i);
-			sb.AppendFormat("{0:X8}  ", lineAddr);
-
-			for (int j = 0; j < 16; j++)
-			{
-				if (j == 8) sb.Append(' ');
-				if (j < lineBytesCount)
+			var modules = CollectModuleRanges(debugger, dumpPath);
+			var memoryReader = CreateMemoryReader(dte, debugger, dumpPath);
+			(pointers, pointersFormatted) = MinidumpParser.FormatMemoryPointers(
+				buffer,
+				resolvedAddr,
+				addr =>
 				{
-					sb.AppendFormat("{0:X2} ", buffer[i + j]);
-				}
-				else
-				{
-					sb.Append("   ");
-				}
-			}
+					var sym = PeExportResolver.ResolveAddress(addr, modules, memoryReader);
+					return sym.Source == "unmapped" ? null : sym.FormattedSymbol;
+				});
+		}
 
-			sb.Append(" |");
-			for (int j = 0; j < lineBytesCount; j++)
+		List<MemoryUtf16StringEntry>? utf16Strings = null;
+		string? utf16Formatted = null;
+		if (wantUtf16)
+		{
+			utf16Strings = MinidumpParser.ExtractUtf16Strings(buffer, resolvedAddr, minLength: 2);
+			utf16Formatted = MinidumpParser.FormatUtf16StringsText(utf16Strings);
+		}
+
+		string hexBytes = string.Empty;
+		string base64Data = string.Empty;
+		string asciiRep = string.Empty;
+		string? utf16Preview = null;
+		string hexDump = string.Empty;
+
+		if (wantHex)
+		{
+			hexBytes = string.Join(" ", buffer.Select(b => b.ToString("X2")));
+			base64Data = Convert.ToBase64String(buffer);
+			asciiRep = new string(buffer.Select(b => b >= 32 && b <= 126 ? (char)b : '.').ToArray());
+			utf16Preview = MinidumpParser.ExtractUtf16Preview(buffer);
+
+			var sb = new StringBuilder();
+			for (int i = 0; i < buffer.Length; i += 16)
 			{
-				var b = buffer[i + j];
-				sb.Append(b >= 32 && b <= 126 ? (char)b : '.');
+				var lineAddr = resolvedAddr + (ulong)i;
+				var lineBytesCount = Math.Min(16, buffer.Length - i);
+				sb.AppendFormat("{0:X8}  ", lineAddr);
+
+				for (int j = 0; j < 16; j++)
+				{
+					if (j == 8) sb.Append(' ');
+					if (j < lineBytesCount)
+					{
+						sb.AppendFormat("{0:X2} ", buffer[i + j]);
+					}
+					else
+					{
+						sb.Append("   ");
+					}
+				}
+
+				sb.Append(" |");
+				for (int j = 0; j < lineBytesCount; j++)
+				{
+					var b = buffer[i + j];
+					sb.Append(b >= 32 && b <= 126 ? (char)b : '.');
+				}
+				sb.Append('|');
+				if (i + 16 < buffer.Length) sb.AppendLine();
 			}
-			sb.Append('|');
-			if (i + 16 < buffer.Length) sb.AppendLine();
+			hexDump = sb.ToString();
 		}
 
 		return new DebuggerReadMemoryResponse
@@ -2215,11 +2298,15 @@ internal sealed class DebuggerProvider
 			ResolvedAddress = $"0x{resolvedAddr:X16}",
 			ByteCount = bytesRead,
 			HexBytes = hexBytes,
-			HexDump = sb.ToString(),
+			HexDump = hexDump,
 			AsciiRepresentation = asciiRep,
 			Utf16Preview = utf16Preview,
 			ReadSource = readSource,
 			Base64Data = base64Data,
+			Pointers = pointers,
+			PointersFormattedText = pointersFormatted,
+			Utf16Strings = utf16Strings,
+			Utf16FormattedText = utf16Formatted,
 			Warnings = warnings
 		};
 	}
@@ -3632,15 +3719,32 @@ internal sealed class DebuggerProvider
 						UserCode = userCode,
 						Is64Bit = is64Bit
 					});
-
-					if (modulesList.Count >= maxCount)
-					{
-						break;
-					}
 				}
 				catch
 				{
 				}
+			}
+		}
+
+		// Prioritize user-code and non-system modules before OS/system DLLs
+		var totalMatching = modulesList.Count;
+		var sorted = modulesList
+			.OrderByDescending(m => m.UserCode)
+			.ThenBy(m => IsSystemModulePath(m.Path) ? 1 : 0)
+			.ThenBy(m => m.Order)
+			.Take(maxCount)
+			.ToList();
+
+		if (request.Compact == true)
+		{
+			foreach (var m in sorted)
+			{
+				if (!string.IsNullOrWhiteSpace(m.Name))
+				{
+					m.Name = Path.GetFileName(m.Name);
+				}
+				m.Path = null;
+				m.SymbolFile = null;
 			}
 		}
 
@@ -3649,9 +3753,9 @@ internal sealed class DebuggerProvider
 			VsInstanceId = _vsInstanceId,
 			ProcessId = pid,
 			ProcessName = procName,
-			TotalCount = modulesList.Count,
-			ReturnedCount = modulesList.Count,
-			Modules = modulesList
+			TotalCount = totalMatching,
+			ReturnedCount = sorted.Count,
+			Modules = sorted
 		};
 	}
 
@@ -4211,6 +4315,11 @@ internal sealed class DebuggerProvider
 				}
 			}
 
+			var dumpPath = GetActiveDumpFilePath(dte, debugger);
+			var isDumpMode = !string.IsNullOrEmpty(dumpPath);
+			var modules = CollectModuleRanges(debugger, dumpPath);
+			var memoryReader = CreateMemoryReader(dte, debugger, dumpPath);
+
 			ulong targetAddr = 0;
 			if (!string.IsNullOrWhiteSpace(request.Address))
 			{
@@ -4224,23 +4333,44 @@ internal sealed class DebuggerProvider
 			}
 			else
 			{
-				targetAddr = TryResolveAddressExpression(debugger, "rip");
-				if (targetAddr == 0)
+				if (targetFrameIndex > 0)
 				{
-					targetAddr = TryResolveAddressExpression(debugger, "eip");
+					var unwound = TryUnwindCallStackForThread(dte, debugger, dumpPath, request.ThreadId ?? debugger.CurrentThread?.ID, targetFrameIndex + 1, modules, memoryReader);
+					if (unwound.Count > targetFrameIndex && unwound[targetFrameIndex].InstructionPointer > 0)
+					{
+						targetAddr = unwound[targetFrameIndex].InstructionPointer;
+					}
 				}
+
 				if (targetAddr == 0 && selectedFrame != null)
 				{
 					try
 					{
-						var fn = selectedFrame.FunctionName ?? string.Empty;
-						var hexMatch = Regex.Match(fn, @"0x[0-9a-fA-F]{6,16}");
-						if (hexMatch.Success)
-						{
-							ulong.TryParse(hexMatch.Value.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out targetAddr);
-						}
+						targetAddr = TryExtractHexAddressFromFunctionName(selectedFrame.FunctionName);
 					}
 					catch { }
+				}
+
+				if (targetAddr == 0 && targetFrameIndex == 0)
+				{
+					targetAddr = TryResolveAddressExpression(debugger, "@rip");
+					if (targetAddr == 0) targetAddr = TryResolveAddressExpression(debugger, "rip");
+					if (targetAddr == 0) targetAddr = TryResolveAddressExpression(debugger, "@eip");
+					if (targetAddr == 0) targetAddr = TryResolveAddressExpression(debugger, "eip");
+				}
+
+				if (targetAddr == 0 && isDumpMode && MinidumpParser.TryReadThreadContext(dumpPath, request.ThreadId ?? debugger.CurrentThread?.ID, out var ctx) && ctx != null)
+				{
+					if (targetFrameIndex == 0)
+					{
+						targetAddr = ctx.InstructionPointer64;
+					}
+				}
+
+				if (targetAddr == 0)
+				{
+					targetAddr = TryResolveAddressExpression(debugger, "@rip");
+					if (targetAddr == 0) targetAddr = TryResolveAddressExpression(debugger, "rip");
 				}
 
 				if (targetAddr == 0)
@@ -4259,57 +4389,94 @@ internal sealed class DebuggerProvider
 				try { frameModuleName = selectedFrame.Module; } catch { }
 			}
 
-			// Find containing module from Process3.Modules
+			// Find containing module from Process3.Modules or Minidump ModuleListStream
 			string? moduleName = null;
 			string? modulePath = null;
 			ulong moduleLoadAddr = 0;
-			ulong moduleEndAddr = 0;
 
-			if (debugger.CurrentProcess is Process3 proc3 && proc3.Modules != null)
+			var containingMod = PeExportResolver.FindContainingModule(targetAddr, modules);
+			if (containingMod != null)
 			{
-				foreach (EnvDTE90.Module mod in proc3.Modules)
+				moduleName = containingMod.Name;
+				modulePath = containingMod.Path;
+				moduleLoadAddr = containingMod.BaseAddress;
+			}
+			else if (!string.IsNullOrWhiteSpace(frameModuleName))
+			{
+				var frameModShort = Path.GetFileName(frameModuleName);
+				foreach (var mod in modules)
 				{
-					try
+					if (string.Equals(mod.Name, frameModuleName, StringComparison.OrdinalIgnoreCase) ||
+					    string.Equals(Path.GetFileName(mod.Name), frameModShort, StringComparison.OrdinalIgnoreCase))
 					{
-						var start = mod.LoadAddress;
-						var end = mod.EndAddress;
-						if (start > 0 && end > start && targetAddr >= start && targetAddr < end)
-						{
-							moduleName = mod.Name;
-							modulePath = mod.Path;
-							moduleLoadAddr = start;
-							moduleEndAddr = end;
-							break;
-						}
-					}
-					catch { }
-				}
-
-				if (moduleLoadAddr == 0 && !string.IsNullOrWhiteSpace(frameModuleName))
-				{
-					var frameModShort = Path.GetFileName(frameModuleName);
-					foreach (EnvDTE90.Module mod in proc3.Modules)
-					{
-						try
-						{
-							var mName = mod.Name ?? string.Empty;
-							if (string.Equals(mName, frameModuleName, StringComparison.OrdinalIgnoreCase) ||
-							    string.Equals(Path.GetFileName(mName), frameModShort, StringComparison.OrdinalIgnoreCase))
-							{
-								moduleName = mod.Name;
-								modulePath = mod.Path;
-								moduleLoadAddr = mod.LoadAddress;
-								moduleEndAddr = mod.EndAddress;
-								break;
-							}
-						}
-						catch { }
+						moduleName = mod.Name;
+						modulePath = mod.Path;
+						moduleLoadAddr = mod.BaseAddress;
+						break;
 					}
 				}
 			}
 
 			var warnings = new List<BridgeWarning>();
-			var dumpPath = GetActiveDumpFilePath(dte, debugger);
+			Func<ulong, string?> callTargetResolver = addr =>
+			{
+				var sym = PeExportResolver.ResolveAddress(addr, modules, memoryReader);
+				return sym.Source == "unmapped" ? null : sym.FormattedSymbol;
+			};
+
+			// Tier 1 in Dump Mode (and fast memory path): Disassemble directly from minidump_stream / live process memory via Iced
+			int lookbackBytes = instructionsBefore > 0 ? Math.Max(64, instructionsBefore * 8) : 0;
+			ulong readStartAddr = targetAddr > (ulong)lookbackBytes ? targetAddr - (ulong)lookbackBytes : targetAddr;
+			int totalReadBytes = lookbackBytes + Math.Max(128, instructionCount * 12);
+
+			var memBytes = ReadRawMemoryBytesInternal(dte, debugger, readStartAddr, totalReadBytes, out var memReadSource);
+			if (memBytes == null || memBytes.Length <= (int)(targetAddr - readStartAddr))
+			{
+				// Retry starting exactly at targetAddr in case lookback crossed an unmapped page boundary
+				readStartAddr = targetAddr;
+				memBytes = ReadRawMemoryBytesInternal(dte, debugger, targetAddr, Math.Max(128, instructionCount * 12), out memReadSource);
+			}
+
+			if (memBytes != null && memBytes.Length > 0)
+			{
+				var icedInstructions = MinidumpParser.DisassembleMemoryBytesWithContext(
+					memBytes,
+					readStartAddr,
+					targetAddr,
+					64,
+					instructionCount,
+					instructionsBefore,
+					callTargetResolver,
+					memoryReader);
+
+				if (icedInstructions.Count > 0)
+				{
+					if (string.IsNullOrWhiteSpace(frameFunctionName))
+					{
+						var resolvedAtTarget = PeExportResolver.ResolveAddress(targetAddr, modules, memoryReader);
+						if (!string.IsNullOrWhiteSpace(resolvedAtTarget.FormattedSymbol))
+						{
+							frameFunctionName = resolvedAtTarget.FormattedSymbol;
+						}
+					}
+
+					return new DebuggerGetDisassemblyResponse
+					{
+						VsInstanceId = _vsInstanceId,
+						TargetAddress = $"0x{targetAddr:X16}",
+						FrameIndex = targetFrameIndex,
+						ModuleName = !string.IsNullOrWhiteSpace(moduleName) ? Path.GetFileName(moduleName) : Path.GetFileName(frameModuleName),
+						ModulePath = modulePath,
+						FunctionName = frameFunctionName,
+						FormattedText = MinidumpParser.FormatDisassemblyText(icedInstructions),
+						Instructions = icedInstructions,
+						ReadSource = memReadSource ?? (isDumpMode ? "minidump_stream" : "process_memory"),
+						Warnings = warnings
+					};
+				}
+			}
+
+			// Tier 2 Fallback: Local PE binary + dumpbin.exe (when code pages are absent from minidump)
 			var localPePath = ResolveLocalModuleBinaryPath(dte, modulePath, moduleName ?? frameModuleName, dumpPath);
 
 			if (!string.IsNullOrEmpty(localPePath) &&
@@ -4332,6 +4499,15 @@ internal sealed class DebuggerProvider
 
 					if (instructions.Count > 0)
 					{
+						if (isDumpMode)
+						{
+							warnings.Add(new BridgeWarning
+							{
+								Code = "local_pe_fallback",
+								Message = $"Memory at 0x{targetAddr:X16} was not present in the minidump stream; disassembled local binary '{localPePath}' instead."
+							});
+						}
+
 						var resolvedFn = instructions.FirstOrDefault(i => i.IsCurrentInstruction)?.Symbol
 						                 ?? instructions.FirstOrDefault(i => !string.IsNullOrWhiteSpace(i.Symbol))?.Symbol
 						                 ?? frameFunctionName;
@@ -4346,6 +4522,7 @@ internal sealed class DebuggerProvider
 							FunctionName = resolvedFn,
 							FormattedText = MinidumpParser.FormatDisassemblyText(instructions),
 							Instructions = instructions,
+							ReadSource = "local_pe_dumpbin",
 							Warnings = warnings
 						};
 					}
@@ -4357,28 +4534,6 @@ internal sealed class DebuggerProvider
 						Code = "dumpbin_not_found",
 						Message = "MSVC dumpbin.exe was not found in the Visual Studio installation."
 					});
-				}
-			}
-
-			// Tier 2 Fallback: Direct memory disassembly via Iced engine (works for both Minidumps and live processes)
-			var memBytes = ReadRawMemoryBytesInternal(dte, debugger, targetAddr, instructionCount * 10, out _);
-			if (memBytes != null && memBytes.Length > 0)
-			{
-				var icedInstructions = MinidumpParser.DisassembleMemoryBytes(memBytes, targetAddr, 64, targetAddr, instructionCount);
-				if (icedInstructions.Count > 0)
-				{
-					return new DebuggerGetDisassemblyResponse
-					{
-						VsInstanceId = _vsInstanceId,
-						TargetAddress = $"0x{targetAddr:X16}",
-						FrameIndex = targetFrameIndex,
-						ModuleName = !string.IsNullOrWhiteSpace(moduleName) ? Path.GetFileName(moduleName) : Path.GetFileName(localPePath ?? frameModuleName),
-						ModulePath = localPePath ?? modulePath,
-						FunctionName = frameFunctionName,
-						FormattedText = MinidumpParser.FormatDisassemblyText(icedInstructions),
-						Instructions = icedInstructions,
-						Warnings = warnings
-					};
 				}
 			}
 
@@ -5175,16 +5330,51 @@ internal sealed class DebuggerProvider
 
 		var warnings = new List<BridgeWarning>();
 		var dumpPath = GetActiveDumpFilePath(dte, debugger);
+		var frameIndex = request.FrameIndex ?? 0;
 
-		// If dump is available, use MinidumpParser.TryReadThreadContext
+		// If dump is available, use MinidumpParser.TryReadThreadContext (or unwind to frameIndex)
 		if (!string.IsNullOrEmpty(dumpPath))
 		{
+			if (frameIndex > 0)
+			{
+				var unwound = TryUnwindCallStackForThread(dte, debugger, dumpPath, request.ThreadId ?? debugger.CurrentThread?.ID, frameIndex + 1);
+				if (unwound.Count > frameIndex && unwound[frameIndex].Context != null)
+				{
+					var frameCtx = unwound[frameIndex].Context!;
+					warnings.Add(new BridgeWarning
+					{
+						Code = "unwound_frame_registers",
+						Message = "Non-volatile x64 registers (RBX, RBP, RSI, RDI, R12-R15, RSP, RIP) are restored via stack unwinding; volatile registers (RAX, RCX, RDX, R8-R11) may reflect caller state rather than original frame entry values."
+					});
+					return new DebuggerGetRegistersResponse
+					{
+						VsInstanceId = _vsInstanceId,
+						ThreadId = frameCtx.ThreadId,
+						FrameIndex = frameIndex,
+						Architecture = frameCtx.Architecture,
+						Registers = frameCtx.Registers,
+						DetailedRegisters = frameCtx.DetailedRegisters,
+						InstructionPointer = frameCtx.InstructionPointer,
+						StackPointer = frameCtx.StackPointer,
+						FramePointer = frameCtx.FramePointer,
+						FlagsHex = frameCtx.FlagsHex,
+						FlagBits = frameCtx.FlagBits,
+						Warnings = warnings
+					};
+				}
+
+				throw new DebuggerProviderException(
+					BridgeErrorCodes.InvalidRequest,
+					$"Unable to unwind registers for frameIndex {frameIndex} (unwound {unwound.Count} frames).");
+			}
+
 			if (MinidumpParser.TryReadThreadContext(dumpPath, request.ThreadId, out var ctx) && ctx != null)
 			{
 				return new DebuggerGetRegistersResponse
 				{
 					VsInstanceId = _vsInstanceId,
 					ThreadId = ctx.ThreadId,
+					FrameIndex = 0,
 					Architecture = ctx.Architecture,
 					Registers = ctx.Registers,
 					DetailedRegisters = ctx.DetailedRegisters,
@@ -6116,6 +6306,160 @@ internal sealed class DebuggerProvider
 				try { debugger.CurrentThread = originalThread; } catch { }
 			}
 		}
+	}
+
+	public async Task<DebuggerResolveSymbolResponse> ResolveSymbolAsync(
+		DebuggerResolveSymbolRequest request,
+		CancellationToken cancellationToken)
+	{
+		if (string.IsNullOrWhiteSpace(request.Address))
+		{
+			throw new DebuggerProviderException(BridgeErrorCodes.InvalidRequest, "Address is required.");
+		}
+
+		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
+
+		if (debugger.CurrentMode == dbgDebugMode.dbgDesignMode)
+		{
+			throw new DebuggerProviderException(
+				BridgeErrorCodes.DebuggerNotDebugging,
+				"Cannot resolve symbols when debugger is in design mode.");
+		}
+
+		var targetAddr = TryResolveAddressExpression(debugger, request.Address.Trim());
+		if (targetAddr == 0)
+		{
+			throw new DebuggerProviderException(
+				BridgeErrorCodes.InvalidMemoryAddress,
+				$"Unable to resolve address from '{request.Address}'.");
+		}
+
+		var dumpPath = GetActiveDumpFilePath(dte, debugger);
+		var modules = CollectModuleRanges(debugger, dumpPath);
+		var memoryReader = CreateMemoryReader(dte, debugger, dumpPath);
+		var resolved = PeExportResolver.ResolveAddress(targetAddr, modules, memoryReader);
+
+		return new DebuggerResolveSymbolResponse
+		{
+			VsInstanceId = _vsInstanceId,
+			Address = $"0x{targetAddr:X16}",
+			Module = resolved.ModuleName,
+			ModulePath = resolved.ModulePath,
+			ModuleBase = resolved.ModuleBase > 0 ? $"0x{resolved.ModuleBase:X16}" : null,
+			Offset = resolved.ModuleBase > 0 ? $"0x{resolved.ModuleOffset:X}" : null,
+			NearestExportSymbol = resolved.NearestExportSymbol,
+			MangledExportSymbol = resolved.MangledExportSymbol,
+			SymbolOffset = resolved.SymbolOffset.HasValue ? $"0x{resolved.SymbolOffset.Value:X}" : null,
+			FormattedSymbol = resolved.FormattedSymbol,
+			Source = resolved.Source,
+			Warnings = new List<BridgeWarning>()
+		};
+	}
+
+	private static bool IsSystemModulePath(string? path)
+	{
+		if (string.IsNullOrWhiteSpace(path))
+		{
+			return false;
+		}
+
+		var normalized = path!.Trim();
+		return normalized.IndexOf(@"\Windows\System32\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+		       normalized.IndexOf(@"\Windows\SysWOW64\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+		       normalized.IndexOf(@"\Windows\WinSxS\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+		       normalized.StartsWith(@"C:\Windows\", StringComparison.OrdinalIgnoreCase);
+	}
+
+	private static List<ModuleRange> CollectModuleRanges(Debugger debugger, string? dumpPath)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		var modules = new List<ModuleRange>();
+		if (debugger.CurrentProcess is Process3 proc3 && proc3.Modules != null)
+		{
+			foreach (EnvDTE90.Module mod in proc3.Modules)
+			{
+				try
+				{
+					var start = mod.LoadAddress;
+					var end = mod.EndAddress;
+					if (start > 0 && end > start)
+					{
+						modules.Add(new ModuleRange
+						{
+							Name = mod.Name ?? string.Empty,
+							Path = mod.Path,
+							BaseAddress = start,
+							EndAddress = end
+						});
+					}
+				}
+				catch { }
+			}
+		}
+
+		if (modules.Count == 0 && !string.IsNullOrEmpty(dumpPath))
+		{
+			if (MinidumpParser.TryReadModules(dumpPath, out var dumpModules))
+			{
+				modules.AddRange(dumpModules);
+			}
+		}
+
+		return modules;
+	}
+
+	private static Func<ulong, int, byte[]?> CreateMemoryReader(DTE2 dte, Debugger debugger, string? dumpPath)
+	{
+		if (!string.IsNullOrEmpty(dumpPath))
+		{
+			return (addr, size) => MinidumpParser.TryReadMemory(dumpPath, addr, size, out var buf) ? buf : null;
+		}
+
+		return (addr, size) => ReadRawMemoryBytesInternal(dte, debugger, addr, size, out _);
+	}
+
+	private static List<UnwoundFrameInfo> TryUnwindCallStackForThread(
+		DTE2 dte,
+		Debugger debugger,
+		string? dumpPath,
+		int? threadId,
+		int maxFrames,
+		IReadOnlyList<ModuleRange>? modules = null,
+		Func<ulong, int, byte[]?>? memoryReader = null)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		if (string.IsNullOrEmpty(dumpPath))
+		{
+			return new List<UnwoundFrameInfo>();
+		}
+
+		if (!MinidumpParser.TryReadRawThreadContext(dumpPath, threadId, out var matchedTid, out var rawCtx) ||
+		    rawCtx == null)
+		{
+			return new List<UnwoundFrameInfo>();
+		}
+
+		var modList = modules ?? CollectModuleRanges(debugger, dumpPath);
+		var reader = memoryReader ?? CreateMemoryReader(dte, debugger, dumpPath);
+		return MinidumpStackWalker.UnwindX64(rawCtx, matchedTid, modList, reader, maxFrames);
+	}
+
+	private static ulong TryExtractHexAddressFromFunctionName(string? functionName)
+	{
+		if (string.IsNullOrWhiteSpace(functionName))
+		{
+			return 0;
+		}
+
+		var hexMatch = Regex.Match(functionName!, @"(?:0x|!)([0-9a-fA-F]{6,16})");
+		if (hexMatch.Success &&
+		    ulong.TryParse(hexMatch.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var addr))
+		{
+			return addr;
+		}
+
+		return 0;
 	}
 
 	private static string FormatFrameSummary(StackFrame frame)

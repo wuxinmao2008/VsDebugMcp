@@ -299,9 +299,10 @@ public sealed class McpTools
         [Description("Optional maximum number of frames to retrieve from 1 to 200. Defaults to 50.")] int? maxFrames = null,
         [Description("Optional flag. If true, only returns user code frames, filtering out external library/system frames (Qt, CRT, Windows).")] bool? userCodeOnly = null,
         [Description("Optional flag. If true, groups and collapses consecutive external library/system frames into summary frames.")] bool? collapseExternal = null,
+        [Description("Optional flag. If true, shortens module/file paths to filenames and omits language fields to minimize token usage.")] bool? compact = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
-        InvokeAsync(() => _bridgeService.DebuggerGetCallStackAsync(threadId, maxFrames, userCodeOnly, collapseExternal, vsInstanceId, cancellationToken));
+        InvokeAsync(() => _bridgeService.DebuggerGetCallStackAsync(threadId, maxFrames, userCodeOnly, collapseExternal, compact, vsInstanceId, cancellationToken));
 
     [McpServerTool(
         Name = "vs_debugger_evaluate_expr",
@@ -734,15 +735,17 @@ public sealed class McpTools
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads raw virtual memory bytes from the active debugged process or post-mortem Minidump (.dmp) at a specified address, register, or pointer expression, returning hex bytes, formatted hex dump, ASCII preview, UTF-16 preview, and base64 data.")]
+    [Description("Reads raw virtual memory bytes from the active debugged process or post-mortem Minidump (.dmp) at a specified address, register, or pointer expression. Supports displayFormat='hex' (default), 'pointers' (8-byte little-endian QWORDs with module/export annotations), 'utf16' (scan all contiguous UTF-16LE strings), or 'all'.")]
     public Task<DebuggerReadMemoryResponse> DebuggerReadMemoryAsync(
         [Description("Target memory address in hexadecimal (e.g. '0x00007FFE12345678') or pointer expression/variable/register name (e.g. 'pBuffer', '&myStruct', 'rcx').")] string address,
         [Description("Optional number of bytes to read (1-4096). Defaults to 64.")] int? byteCount = null,
+        [Description("Optional display format: 'hex' (default), 'pointers' (8-byte LE pointer table with module+offset/export annotations), 'utf16' (scan all printable UTF-16LE strings), or 'all'.")] string? displayFormat = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
         InvokeAsync(() => _bridgeService.DebuggerReadMemoryAsync(
             address,
             byteCount ?? 64,
+            displayFormat,
             vsInstanceId,
             cancellationToken));
 
@@ -773,7 +776,8 @@ public sealed class McpTools
         [Description("Optional specific process ID. Defaults to current active debugged process.")] int? processId = null,
         [Description("Optional case-insensitive module name filter.")] string? nameFilter = null,
         [Description("Optional flag to only return user code modules (Just My Code). Defaults to false.")] bool? userCodeOnly = null,
-        [Description("Optional maximum number of modules to return (1-500, defaults to 100).")] int? maxCount = null,
+        [Description("Optional maximum number of modules to return (1-500, defaults to 100). Non-system/user modules are prioritized first.")] int? maxCount = null,
+        [Description("Optional flag. If true, omits full file paths and symbol file paths to minimize token usage.")] bool? compact = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
         InvokeAsync(() => _bridgeService.DebuggerGetModulesAsync(
@@ -782,6 +786,7 @@ public sealed class McpTools
             nameFilter,
             userCodeOnly ?? false,
             maxCount,
+            compact,
             cancellationToken));
 
     [McpServerTool(
@@ -965,13 +970,15 @@ public sealed class McpTools
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Retrieves the full CPU register snapshot (RAX-R15, RIP, RSP, RBP, RFLAGS, and flag bits) of the current or specified thread during break mode or Minidump (.dmp) post-mortem debugging.")]
+    [Description("Retrieves the full CPU register snapshot (RAX-R15, RIP, RSP, RBP, RFLAGS, and flag bits) of the current or specified thread (and optional unwound frameIndex in dump mode) during break mode or Minidump (.dmp) post-mortem debugging.")]
     public Task<DebuggerGetRegistersResponse> DebuggerGetRegistersAsync(
         [Description("Optional thread ID to query registers for. If omitted, uses the current thread or the crashing thread in Minidump.")] int? threadId = null,
+        [Description("Optional stack frame index (0 = top frame) to unwind registers for in Minidump mode. Defaults to 0.")] int? frameIndex = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
         InvokeAsync(() => _bridgeService.DebuggerGetRegistersAsync(
             threadId,
+            frameIndex,
             vsInstanceId,
             cancellationToken));
 
@@ -1098,6 +1105,22 @@ public sealed class McpTools
             length,
             pointerSize,
             threadId,
+            vsInstanceId,
+            cancellationToken));
+
+    [McpServerTool(
+        Name = "vs_debugger_resolve_symbol",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Resolves a virtual memory address (e.g. '0x00007FFE2F7CEDD0') to its containing module, module offset, and nearest PE Export Table symbol + offset. Particularly useful for stripped DLLs without PDB symbols.")]
+    public Task<DebuggerResolveSymbolResponse> DebuggerResolveSymbolAsync(
+        [Description("Target virtual address in hexadecimal (e.g. '0x00007FFE2F7CEDD0') or register/expression.")] string address,
+        [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
+        CancellationToken cancellationToken = default) =>
+        InvokeAsync(() => _bridgeService.DebuggerResolveSymbolAsync(
+            address,
             vsInstanceId,
             cancellationToken));
 

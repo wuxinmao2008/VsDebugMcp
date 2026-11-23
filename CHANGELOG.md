@@ -5,6 +5,25 @@ All notable changes to the "VsDebugMcp" extension will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.30.0] - 2026-11-23
+
+### Fixed & Added
+- **Dump 无 PDB / 脱敏反汇编与符号解析增强**:
+  - **修复 `vs_debugger_get_disassembly` 在 Dump 模式下定位不准的问题**：
+    - 优先直接从 `minidump_stream`（或实时进程内存）读取机器码并用 Iced 反汇编，避免误读本机磁盘上版本不匹配的同名 DLL；仅当 dump 内存页缺失时回退至本地 PE + `dumpbin.exe`，并附带 `readSource` 与 `local_pe_fallback` 警告。
+    - 修复 `frameIndex > 0` 时未正确切换栈帧地址的问题（结合 x64 栈回溯与 `FunctionName` 地址提取）。
+    - 支持 `instructionsBefore` 前序指令边界同步，并自动解析 `call rel32`、`call [rip+disp32]` 及 IAT 跳转桩目标为 `; 模块名!导出符号`。
+  - **栈帧上下文增强 (`vs_debugger_get_call_stack` & `vs_debugger_get_registers`)**：
+    - 新增 `MinidumpStackWalker`（基于 `dbghelp!StackWalk64` 与 PE `.pdata` 异常处理表），在 `vs_debugger_get_call_stack` 的每帧中填充 `instructionPointer`、`stackPointer` 与 `returnAddress`。
+    - `vs_debugger_get_registers` 新增可选 `frameIndex` 参数，支持在 Dump 模式下回溯指定栈帧的寄存器上下文。
+  - **64 位内存阅读增强 (`vs_debugger_read_memory`)**：
+    - 新增可选 `displayFormat` 参数：`'pointers'` 输出 8 字节小端指针表并自动标注模块偏移/导出符号；`'utf16'` 扫描整段内存中的所有连续可打印 UTF-16LE 字符串（支持跳过 `QStringData` 头部与短中文如 `"台板"`）；`'all'` 同时返回全部视图。
+  - **新增轻量符号解析工具 (`vs_debugger_resolve_symbol`)**：
+    - 新增 `PeExportResolver` 与 `vs_debugger_resolve_symbol` 工具，直接从内存/PE 导出表解析任意地址对应的 `{ module, offset, nearestExportSymbol, symbolOffset }`，并支持 C++ 修饰名反修饰（`UnDecorateSymbolName`）。
+  - **减少上下文 Token 消耗 (`compact` 与智能排序)**：
+    - `vs_debugger_get_call_stack` 与 `vs_debugger_get_modules` 新增 `compact: true` 选项，精简模块/文件路径与冗余字段。
+    - `vs_debugger_get_modules` 默认按用户代码与非系统路径优先排序后再截断，确保业务模块排在最前。
+
 ## [0.1.29.0] - 2026-11-04
 
 ### Added

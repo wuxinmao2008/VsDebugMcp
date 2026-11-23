@@ -105,6 +105,7 @@ public interface IBridgeService
         int? maxFrames,
         bool? userCodeOnly,
         bool? collapseExternal,
+        bool? compact,
         string? vsInstanceId,
         CancellationToken cancellationToken);
 
@@ -263,6 +264,7 @@ public interface IBridgeService
     Task<DebuggerReadMemoryResponse> DebuggerReadMemoryAsync(
         string address,
         int byteCount,
+        string? displayFormat,
         string? vsInstanceId,
         CancellationToken cancellationToken);
 
@@ -277,6 +279,7 @@ public interface IBridgeService
         string? nameFilter,
         bool userCodeOnly,
         int? maxCount,
+        bool? compact,
         CancellationToken cancellationToken);
 
     Task<GetActiveDocumentResponse> GetActiveDocumentAsync(
@@ -339,6 +342,7 @@ public interface IBridgeService
 
     Task<DebuggerGetRegistersResponse> DebuggerGetRegistersAsync(
         int? threadId,
+        int? frameIndex,
         string? vsInstanceId,
         CancellationToken cancellationToken);
 
@@ -381,6 +385,11 @@ public interface IBridgeService
         int? length,
         int? pointerSize,
         int? threadId,
+        string? vsInstanceId,
+        CancellationToken cancellationToken);
+
+    Task<DebuggerResolveSymbolResponse> DebuggerResolveSymbolAsync(
+        string address,
         string? vsInstanceId,
         CancellationToken cancellationToken);
 }
@@ -690,6 +699,7 @@ public sealed class BridgeService : IBridgeService
         int? maxFrames,
         bool? userCodeOnly,
         bool? collapseExternal,
+        bool? compact,
         string? vsInstanceId,
         CancellationToken cancellationToken) =>
         ExecuteAsync(
@@ -700,7 +710,8 @@ public sealed class BridgeService : IBridgeService
                     ThreadId = threadId,
                     MaxFrames = maxFrames,
                     UserCodeOnly = userCodeOnly,
-                    CollapseExternal = collapseExternal
+                    CollapseExternal = collapseExternal,
+                    Compact = compact
                 },
                 cancellationToken),
             cancellationToken);
@@ -1108,6 +1119,7 @@ public sealed class BridgeService : IBridgeService
     public Task<DebuggerReadMemoryResponse> DebuggerReadMemoryAsync(
         string address,
         int byteCount,
+        string? displayFormat,
         string? vsInstanceId,
         CancellationToken cancellationToken) =>
         ExecuteAsync(
@@ -1116,7 +1128,8 @@ public sealed class BridgeService : IBridgeService
                 new DebuggerReadMemoryRequest
                 {
                     Address = address,
-                    ByteCount = byteCount
+                    ByteCount = byteCount,
+                    DisplayFormat = displayFormat
                 },
                 cancellationToken),
             cancellationToken);
@@ -1141,6 +1154,7 @@ public sealed class BridgeService : IBridgeService
         string? nameFilter,
         bool userCodeOnly,
         int? maxCount,
+        bool? compact,
         CancellationToken cancellationToken) =>
         ExecuteAsync(
             _registry.Resolve(vsInstanceId),
@@ -1150,7 +1164,8 @@ public sealed class BridgeService : IBridgeService
                     ProcessId = processId,
                     NameFilter = nameFilter,
                     UserCodeOnly = userCodeOnly,
-                    MaxCount = maxCount
+                    MaxCount = maxCount,
+                    Compact = compact
                 },
                 cancellationToken),
             cancellationToken);
@@ -1316,6 +1331,7 @@ public sealed class BridgeService : IBridgeService
 
     public Task<DebuggerGetRegistersResponse> DebuggerGetRegistersAsync(
         int? threadId,
+        int? frameIndex,
         string? vsInstanceId,
         CancellationToken cancellationToken) =>
         ExecuteAsync(
@@ -1324,6 +1340,7 @@ public sealed class BridgeService : IBridgeService
                 new DebuggerGetRegistersRequest
                 {
                     ThreadId = threadId,
+                    FrameIndex = frameIndex,
                     VsInstanceId = vsInstanceId
                 },
                 cancellationToken),
@@ -1443,6 +1460,21 @@ public sealed class BridgeService : IBridgeService
                     Length = length,
                     PointerSize = pointerSize,
                     ThreadId = threadId,
+                    VsInstanceId = vsInstanceId
+                },
+                cancellationToken),
+            cancellationToken);
+
+    public Task<DebuggerResolveSymbolResponse> DebuggerResolveSymbolAsync(
+        string address,
+        string? vsInstanceId,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            _registry.Resolve(vsInstanceId),
+            client => client.DebuggerResolveSymbolAsync(
+                new DebuggerResolveSymbolRequest
+                {
+                    Address = address,
                     VsInstanceId = vsInstanceId
                 },
                 cancellationToken),

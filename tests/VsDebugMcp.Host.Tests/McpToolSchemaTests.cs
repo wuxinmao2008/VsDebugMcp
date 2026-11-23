@@ -30,6 +30,7 @@ public sealed class McpToolSchemaTests
     [InlineData(nameof(McpTools.DebuggerGetCallStackAsync), "maxFrames")]
     [InlineData(nameof(McpTools.DebuggerGetCallStackAsync), "userCodeOnly")]
     [InlineData(nameof(McpTools.DebuggerGetCallStackAsync), "collapseExternal")]
+    [InlineData(nameof(McpTools.DebuggerGetCallStackAsync), "compact")]
     [InlineData(nameof(McpTools.DebuggerGetCallStackAsync), "vsInstanceId")]
     [InlineData(nameof(McpTools.DebuggerEvaluateExprAsync), "frameIndex")]
     [InlineData(nameof(McpTools.DebuggerEvaluateExprAsync), "timeoutMs")]
@@ -90,6 +91,7 @@ public sealed class McpToolSchemaTests
     [InlineData(nameof(McpTools.DebuggerGetModulesAsync), "nameFilter")]
     [InlineData(nameof(McpTools.DebuggerGetModulesAsync), "userCodeOnly")]
     [InlineData(nameof(McpTools.DebuggerGetModulesAsync), "maxCount")]
+    [InlineData(nameof(McpTools.DebuggerGetModulesAsync), "compact")]
     [InlineData(nameof(McpTools.DebuggerGetModulesAsync), "vsInstanceId")]
     [InlineData(nameof(McpTools.GetActiveDocumentAsync), "vsInstanceId")]
     [InlineData(nameof(McpTools.NavigateToAsync), "line")]
@@ -313,13 +315,39 @@ public sealed class McpToolSchemaTests
     }
 
     [Fact]
-    public void Exactly61ToolsAreRegisteredOnMcpTools()
+    public void Exactly62ToolsAreRegisteredOnMcpTools()
     {
         var toolMethods = typeof(McpTools)
             .GetMethods(BindingFlags.Instance | BindingFlags.Public)
             .Where(m => m.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>() != null)
             .ToList();
 
-        Assert.Equal(61, toolMethods.Count);
+        Assert.Equal(62, toolMethods.Count);
+    }
+
+    [Theory]
+    [InlineData(nameof(McpTools.DebuggerReadMemoryAsync), "displayFormat")]
+    [InlineData(nameof(McpTools.DebuggerGetRegistersAsync), "frameIndex")]
+    [InlineData(nameof(McpTools.DebuggerResolveSymbolAsync), "vsInstanceId")]
+    public void NewDumpDiagnosticsParametersAreOptional(string methodName, string parameterName)
+    {
+        var method = typeof(McpTools).GetMethod(methodName, BindingFlags.Instance | BindingFlags.Public);
+        Assert.NotNull(method);
+        var param = method!.GetParameters().FirstOrDefault(p => p.Name == parameterName);
+        Assert.NotNull(param);
+        Assert.True(param!.IsOptional);
+    }
+
+    [Fact]
+    public void ResolveSymbolToolIsRegisteredWithCorrectMetadata()
+    {
+        var method = typeof(McpTools).GetMethod(nameof(McpTools.DebuggerResolveSymbolAsync), BindingFlags.Instance | BindingFlags.Public);
+        Assert.NotNull(method);
+
+        var attr = method!.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>();
+        Assert.NotNull(attr);
+        Assert.Equal("vs_debugger_resolve_symbol", attr!.Name);
+        Assert.True(attr.ReadOnly);
+        Assert.True(attr.UseStructuredContent);
     }
 }

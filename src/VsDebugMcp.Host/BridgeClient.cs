@@ -485,6 +485,14 @@ public sealed class BridgeClient : IAsyncDisposable
             request,
             cancellationToken);
 
+    public Task<DebuggerResolveSymbolResponse> DebuggerResolveSymbolAsync(
+        DebuggerResolveSymbolRequest request,
+        CancellationToken cancellationToken) =>
+        CallAsync<DebuggerResolveSymbolRequest, DebuggerResolveSymbolResponse>(
+            BridgeMethods.DebuggerResolveSymbol,
+            request,
+            cancellationToken);
+
     public Task<ShutdownResponse> ShutdownAsync(CancellationToken cancellationToken) =>
         CallAsync<object, ShutdownResponse>(BridgeMethods.Shutdown, new object(), cancellationToken);
 

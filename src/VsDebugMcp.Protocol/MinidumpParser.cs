@@ -797,97 +797,10 @@ public static class MinidumpParser
             if (contextSize >= 0x4D0)
             {
                 // AMD64 (x64) Context
-                fs.Seek(contextRva + 0x44, SeekOrigin.Begin);
-                var eflags = br.ReadUInt32();
-                fs.Seek(contextRva + 0x78, SeekOrigin.Begin);
-                var rax = br.ReadUInt64();
-                var rcx = br.ReadUInt64();
-                var rdx = br.ReadUInt64();
-                var rbx = br.ReadUInt64();
-                var rsp = br.ReadUInt64();
-                var rbp = br.ReadUInt64();
-                var rsi = br.ReadUInt64();
-                var rdi = br.ReadUInt64();
-                var r8  = br.ReadUInt64();
-                var r9  = br.ReadUInt64();
-                var r10 = br.ReadUInt64();
-                var r11 = br.ReadUInt64();
-                var r12 = br.ReadUInt64();
-                var r13 = br.ReadUInt64();
-                var r14 = br.ReadUInt64();
-                var r15 = br.ReadUInt64();
-                var rip = br.ReadUInt64();
-
-                var regDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["RAX"] = $"0x{rax:X16}",
-                    ["RBX"] = $"0x{rbx:X16}",
-                    ["RCX"] = $"0x{rcx:X16}",
-                    ["RDX"] = $"0x{rdx:X16}",
-                    ["RSI"] = $"0x{rsi:X16}",
-                    ["RDI"] = $"0x{rdi:X16}",
-                    ["RBP"] = $"0x{rbp:X16}",
-                    ["RSP"] = $"0x{rsp:X16}",
-                    ["R8"]  = $"0x{r8:X16}",
-                    ["R9"]  = $"0x{r9:X16}",
-                    ["R10"] = $"0x{r10:X16}",
-                    ["R11"] = $"0x{r11:X16}",
-                    ["R12"] = $"0x{r12:X16}",
-                    ["R13"] = $"0x{r13:X16}",
-                    ["R14"] = $"0x{r14:X16}",
-                    ["R15"] = $"0x{r15:X16}",
-                    ["RIP"] = $"0x{rip:X16}",
-                    ["RFLAGS"] = $"0x{eflags:X8}"
-                };
-
-                var detailed = new List<RegisterValueInfo>
-                {
-                    new() { Name = "RAX", ValueHex = $"0x{rax:X16}", Value64 = rax },
-                    new() { Name = "RBX", ValueHex = $"0x{rbx:X16}", Value64 = rbx },
-                    new() { Name = "RCX", ValueHex = $"0x{rcx:X16}", Value64 = rcx },
-                    new() { Name = "RDX", ValueHex = $"0x{rdx:X16}", Value64 = rdx },
-                    new() { Name = "RSI", ValueHex = $"0x{rsi:X16}", Value64 = rsi },
-                    new() { Name = "RDI", ValueHex = $"0x{rdi:X16}", Value64 = rdi },
-                    new() { Name = "RBP", ValueHex = $"0x{rbp:X16}", Value64 = rbp },
-                    new() { Name = "RSP", ValueHex = $"0x{rsp:X16}", Value64 = rsp },
-                    new() { Name = "R8",  ValueHex = $"0x{r8:X16}",  Value64 = r8 },
-                    new() { Name = "R9",  ValueHex = $"0x{r9:X16}",  Value64 = r9 },
-                    new() { Name = "R10", ValueHex = $"0x{r10:X16}", Value64 = r10 },
-                    new() { Name = "R11", ValueHex = $"0x{r11:X16}", Value64 = r11 },
-                    new() { Name = "R12", ValueHex = $"0x{r12:X16}", Value64 = r12 },
-                    new() { Name = "R13", ValueHex = $"0x{r13:X16}", Value64 = r13 },
-                    new() { Name = "R14", ValueHex = $"0x{r14:X16}", Value64 = r14 },
-                    new() { Name = "R15", ValueHex = $"0x{r15:X16}", Value64 = r15 },
-                    new() { Name = "RIP", ValueHex = $"0x{rip:X16}", Value64 = rip },
-                    new() { Name = "RFLAGS", ValueHex = $"0x{eflags:X8}", Value64 = eflags }
-                };
-
-                var flagBits = new Dictionary<string, bool>
-                {
-                    ["CF"] = (eflags & 1) != 0,
-                    ["PF"] = (eflags & 4) != 0,
-                    ["AF"] = (eflags & 16) != 0,
-                    ["ZF"] = (eflags & 64) != 0,
-                    ["SF"] = (eflags & 128) != 0,
-                    ["OF"] = (eflags & 2048) != 0
-                };
-
-                context = new CpuContextInfo
-                {
-                    ThreadId = matchedThreadId,
-                    Architecture = "x64",
-                    Registers = regDict,
-                    DetailedRegisters = detailed,
-                    InstructionPointer = $"0x{rip:X16}",
-                    InstructionPointer64 = rip,
-                    StackPointer = $"0x{rsp:X16}",
-                    StackPointer64 = rsp,
-                    FramePointer = $"0x{rbp:X16}",
-                    FramePointer64 = rbp,
-                    FlagsHex = $"0x{eflags:X8}",
-                    FlagBits = flagBits
-                };
-                return true;
+                fs.Seek(contextRva, SeekOrigin.Begin);
+                var ctxBytes = br.ReadBytes(0x4D0);
+                context = ParseX64ContextBytes(ctxBytes, matchedThreadId);
+                return context != null;
             }
             else if (contextSize >= 716)
             {
@@ -1199,6 +1112,12 @@ public static class MinidumpParser
             {
                 sb.Append($"  ; {Path.GetFileName(inst.SourceFile)}:{inst.SourceLine.Value}");
             }
+            else if (!string.IsNullOrWhiteSpace(inst.Symbol) &&
+                     (inst.Instruction.StartsWith("call ", StringComparison.OrdinalIgnoreCase) ||
+                      inst.Instruction.StartsWith("jmp ", StringComparison.OrdinalIgnoreCase)))
+            {
+                sb.Append($"  ; {inst.Symbol}");
+            }
 
             if (i + 1 < instructions.Count)
             {
@@ -1207,5 +1126,662 @@ public static class MinidumpParser
         }
 
         return sb.ToString();
+    }
+
+    public static CpuContextInfo? ParseX64ContextBytes(byte[]? ctxBytes, int threadId)
+    {
+        if (ctxBytes == null || ctxBytes.Length < 0x100)
+        {
+            return null;
+        }
+
+        var eflags = BitConverter.ToUInt32(ctxBytes, 0x44);
+        var rax = BitConverter.ToUInt64(ctxBytes, 0x78);
+        var rcx = BitConverter.ToUInt64(ctxBytes, 0x80);
+        var rdx = BitConverter.ToUInt64(ctxBytes, 0x88);
+        var rbx = BitConverter.ToUInt64(ctxBytes, 0x90);
+        var rsp = BitConverter.ToUInt64(ctxBytes, 0x98);
+        var rbp = BitConverter.ToUInt64(ctxBytes, 0xA0);
+        var rsi = BitConverter.ToUInt64(ctxBytes, 0xA8);
+        var rdi = BitConverter.ToUInt64(ctxBytes, 0xB0);
+        var r8  = BitConverter.ToUInt64(ctxBytes, 0xB8);
+        var r9  = BitConverter.ToUInt64(ctxBytes, 0xC0);
+        var r10 = BitConverter.ToUInt64(ctxBytes, 0xC8);
+        var r11 = BitConverter.ToUInt64(ctxBytes, 0xD0);
+        var r12 = BitConverter.ToUInt64(ctxBytes, 0xD8);
+        var r13 = BitConverter.ToUInt64(ctxBytes, 0xE0);
+        var r14 = BitConverter.ToUInt64(ctxBytes, 0xE8);
+        var r15 = BitConverter.ToUInt64(ctxBytes, 0xF0);
+        var rip = BitConverter.ToUInt64(ctxBytes, 0xF8);
+
+        var regDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["RAX"] = $"0x{rax:X16}",
+            ["RBX"] = $"0x{rbx:X16}",
+            ["RCX"] = $"0x{rcx:X16}",
+            ["RDX"] = $"0x{rdx:X16}",
+            ["RSI"] = $"0x{rsi:X16}",
+            ["RDI"] = $"0x{rdi:X16}",
+            ["RBP"] = $"0x{rbp:X16}",
+            ["RSP"] = $"0x{rsp:X16}",
+            ["R8"]  = $"0x{r8:X16}",
+            ["R9"]  = $"0x{r9:X16}",
+            ["R10"] = $"0x{r10:X16}",
+            ["R11"] = $"0x{r11:X16}",
+            ["R12"] = $"0x{r12:X16}",
+            ["R13"] = $"0x{r13:X16}",
+            ["R14"] = $"0x{r14:X16}",
+            ["R15"] = $"0x{r15:X16}",
+            ["RIP"] = $"0x{rip:X16}",
+            ["RFLAGS"] = $"0x{eflags:X8}"
+        };
+
+        var detailed = new List<RegisterValueInfo>
+        {
+            new() { Name = "RAX", ValueHex = $"0x{rax:X16}", Value64 = rax },
+            new() { Name = "RBX", ValueHex = $"0x{rbx:X16}", Value64 = rbx },
+            new() { Name = "RCX", ValueHex = $"0x{rcx:X16}", Value64 = rcx },
+            new() { Name = "RDX", ValueHex = $"0x{rdx:X16}", Value64 = rdx },
+            new() { Name = "RSI", ValueHex = $"0x{rsi:X16}", Value64 = rsi },
+            new() { Name = "RDI", ValueHex = $"0x{rdi:X16}", Value64 = rdi },
+            new() { Name = "RBP", ValueHex = $"0x{rbp:X16}", Value64 = rbp },
+            new() { Name = "RSP", ValueHex = $"0x{rsp:X16}", Value64 = rsp },
+            new() { Name = "R8",  ValueHex = $"0x{r8:X16}",  Value64 = r8 },
+            new() { Name = "R9",  ValueHex = $"0x{r9:X16}",  Value64 = r9 },
+            new() { Name = "R10", ValueHex = $"0x{r10:X16}", Value64 = r10 },
+            new() { Name = "R11", ValueHex = $"0x{r11:X16}", Value64 = r11 },
+            new() { Name = "R12", ValueHex = $"0x{r12:X16}", Value64 = r12 },
+            new() { Name = "R13", ValueHex = $"0x{r13:X16}", Value64 = r13 },
+            new() { Name = "R14", ValueHex = $"0x{r14:X16}", Value64 = r14 },
+            new() { Name = "R15", ValueHex = $"0x{r15:X16}", Value64 = r15 },
+            new() { Name = "RIP", ValueHex = $"0x{rip:X16}", Value64 = rip },
+            new() { Name = "RFLAGS", ValueHex = $"0x{eflags:X8}", Value64 = eflags }
+        };
+
+        var flagBits = new Dictionary<string, bool>
+        {
+            ["CF"] = (eflags & 1) != 0,
+            ["PF"] = (eflags & 4) != 0,
+            ["AF"] = (eflags & 16) != 0,
+            ["ZF"] = (eflags & 64) != 0,
+            ["SF"] = (eflags & 128) != 0,
+            ["OF"] = (eflags & 2048) != 0
+        };
+
+        return new CpuContextInfo
+        {
+            ThreadId = threadId,
+            Architecture = "x64",
+            Registers = regDict,
+            DetailedRegisters = detailed,
+            InstructionPointer = $"0x{rip:X16}",
+            InstructionPointer64 = rip,
+            StackPointer = $"0x{rsp:X16}",
+            StackPointer64 = rsp,
+            FramePointer = $"0x{rbp:X16}",
+            FramePointer64 = rbp,
+            FlagsHex = $"0x{eflags:X8}",
+            FlagBits = flagBits
+        };
+    }
+
+    public static bool TryReadRawThreadContext(
+        string? dumpFilePath,
+        int? targetThreadId,
+        out int matchedThreadId,
+        out byte[]? rawContextBytes)
+    {
+        matchedThreadId = targetThreadId ?? 0;
+        rawContextBytes = null;
+        if (!IsMinidumpFile(dumpFilePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var fs = new FileStream(dumpFilePath!.Trim(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var br = new BinaryReader(fs);
+
+            if (fs.Length < 32 || br.ReadUInt32() != MdmpSignature)
+            {
+                return false;
+            }
+
+            _ = br.ReadUInt32(); // Version
+            var numStreams = br.ReadUInt32();
+            var dirRva = br.ReadUInt32();
+
+            if (numStreams == 0 || numStreams > 1024 || dirRva + (numStreams * 12L) > fs.Length)
+            {
+                return false;
+            }
+
+            fs.Seek(dirRva, SeekOrigin.Begin);
+            uint excRva = 0, excSize = 0;
+            uint threadListRva = 0, threadListSize = 0;
+
+            for (uint i = 0; i < numStreams; i++)
+            {
+                var streamType = br.ReadUInt32();
+                var dataSize = br.ReadUInt32();
+                var rva = br.ReadUInt32();
+
+                if (streamType == StreamTypeException)
+                {
+                    excRva = rva;
+                    excSize = dataSize;
+                }
+                else if (streamType == StreamTypeThreadList)
+                {
+                    threadListRva = rva;
+                    threadListSize = dataSize;
+                }
+            }
+
+            uint contextRva = 0;
+            uint contextSize = 0;
+
+            if (excRva > 0 && excSize >= 168)
+            {
+                fs.Seek(excRva, SeekOrigin.Begin);
+                var excThreadId = (int)br.ReadUInt32();
+                if (targetThreadId == null || targetThreadId.Value == excThreadId)
+                {
+                    matchedThreadId = excThreadId;
+                    fs.Seek(excRva + 8 + 152, SeekOrigin.Begin);
+                    contextSize = br.ReadUInt32();
+                    contextRva = br.ReadUInt32();
+                }
+            }
+
+            if ((contextRva == 0 || contextSize == 0) && threadListRva > 0 && threadListSize >= 4)
+            {
+                fs.Seek(threadListRva, SeekOrigin.Begin);
+                var numThreads = br.ReadUInt32();
+                for (uint i = 0; i < numThreads && fs.Position + 48 <= fs.Length; i++)
+                {
+                    var tId = (int)br.ReadUInt32();
+                    fs.Seek(4 + 4 + 4 + 8 + 16, SeekOrigin.Current);
+                    var cSize = br.ReadUInt32();
+                    var cRva = br.ReadUInt32();
+
+                    if (targetThreadId == null || tId == targetThreadId.Value)
+                    {
+                        matchedThreadId = tId;
+                        contextSize = cSize;
+                        contextRva = cRva;
+                        break;
+                    }
+                }
+            }
+
+            if (contextRva == 0 || contextSize == 0 || contextRva + contextSize > fs.Length)
+            {
+                return false;
+            }
+
+            fs.Seek(contextRva, SeekOrigin.Begin);
+            rawContextBytes = br.ReadBytes((int)contextSize);
+            return rawContextBytes.Length >= 0x4D0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool TryReadModules(string? dumpFilePath, out List<ModuleRange> modules)
+    {
+        modules = new List<ModuleRange>();
+        if (!IsMinidumpFile(dumpFilePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var fs = new FileStream(dumpFilePath!.Trim(), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var br = new BinaryReader(fs);
+
+            if (fs.Length < 32 || br.ReadUInt32() != MdmpSignature)
+            {
+                return false;
+            }
+
+            _ = br.ReadUInt32(); // Version
+            var numStreams = br.ReadUInt32();
+            var dirRva = br.ReadUInt32();
+
+            if (numStreams == 0 || numStreams > 1024 || dirRva + (numStreams * 12L) > fs.Length)
+            {
+                return false;
+            }
+
+            fs.Seek(dirRva, SeekOrigin.Begin);
+            uint modListRva = 0, modListSize = 0;
+            for (uint i = 0; i < numStreams; i++)
+            {
+                var streamType = br.ReadUInt32();
+                var dataSize = br.ReadUInt32();
+                var rva = br.ReadUInt32();
+                if (streamType == StreamTypeModuleList)
+                {
+                    modListRva = rva;
+                    modListSize = dataSize;
+                    break;
+                }
+            }
+
+            if (modListRva == 0 || modListSize < 4 || modListRva + 4 > fs.Length)
+            {
+                return false;
+            }
+
+            fs.Seek(modListRva, SeekOrigin.Begin);
+            var count = br.ReadUInt32();
+            if (count > 4096)
+            {
+                count = 4096;
+            }
+
+            // MINIDUMP_MODULE is 108 bytes each
+            for (uint i = 0; i < count; i++)
+            {
+                long entryPos = modListRva + 4 + (i * 108L);
+                if (entryPos + 108 > fs.Length)
+                {
+                    break;
+                }
+
+                fs.Seek(entryPos, SeekOrigin.Begin);
+                ulong baseOfImage = br.ReadUInt64();
+                uint sizeOfImage = br.ReadUInt32();
+                _ = br.ReadUInt32(); // CheckSum
+                _ = br.ReadUInt32(); // TimeDateStamp
+                uint moduleNameRva = br.ReadUInt32();
+
+                string? fullPath = null;
+                if (moduleNameRva > 0 && moduleNameRva + 4 < fs.Length)
+                {
+                    fs.Seek(moduleNameRva, SeekOrigin.Begin);
+                    uint byteLen = br.ReadUInt32();
+                    if (byteLen > 0 && byteLen <= 2048 && moduleNameRva + 4 + byteLen <= fs.Length)
+                    {
+                        var strBytes = br.ReadBytes((int)byteLen);
+                        fullPath = Encoding.Unicode.GetString(strBytes);
+                    }
+                }
+
+                if (baseOfImage > 0 && sizeOfImage > 0)
+                {
+                    modules.Add(new ModuleRange
+                    {
+                        Name = string.IsNullOrWhiteSpace(fullPath) ? $"mod_{baseOfImage:X}" : Path.GetFileName(fullPath),
+                        Path = fullPath,
+                        BaseAddress = baseOfImage,
+                        EndAddress = baseOfImage + sizeOfImage
+                    });
+                }
+            }
+
+            return modules.Count > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static List<MemoryUtf16StringEntry> ExtractUtf16Strings(
+        byte[]? buffer,
+        ulong baseAddress,
+        int minLength = 2,
+        int maxStrings = 200)
+    {
+        var results = new List<MemoryUtf16StringEntry>();
+        if (buffer == null || buffer.Length < minLength * 2)
+        {
+            return results;
+        }
+
+        var current = new StringBuilder();
+        int runStartOffset = 0;
+
+        for (int i = 0; i + 1 < buffer.Length; i += 2)
+        {
+            char ch = (char)(buffer[i] | (buffer[i + 1] << 8));
+            if (IsPrintableUtf16Char(ch))
+            {
+                if (current.Length == 0)
+                {
+                    runStartOffset = i;
+                }
+                current.Append(ch);
+            }
+            else
+            {
+                if (current.Length >= minLength)
+                {
+                    results.Add(new MemoryUtf16StringEntry
+                    {
+                        Offset = $"+0x{runStartOffset:X4}",
+                        Address = $"0x{baseAddress + (ulong)runStartOffset:X16}",
+                        Length = current.Length,
+                        Text = current.ToString()
+                    });
+                    if (results.Count >= maxStrings)
+                    {
+                        return results;
+                    }
+                }
+                current.Clear();
+            }
+        }
+
+        if (current.Length >= minLength && results.Count < maxStrings)
+        {
+            results.Add(new MemoryUtf16StringEntry
+            {
+                Offset = $"+0x{runStartOffset:X4}",
+                Address = $"0x{baseAddress + (ulong)runStartOffset:X16}",
+                Length = current.Length,
+                Text = current.ToString()
+            });
+        }
+
+        return results;
+    }
+
+    public static string FormatUtf16StringsText(IReadOnlyList<MemoryUtf16StringEntry> strings)
+    {
+        if (strings == null || strings.Count == 0)
+        {
+            return "(no printable UTF-16LE strings found)";
+        }
+
+        var sb = new StringBuilder();
+        for (int i = 0; i < strings.Count; i++)
+        {
+            var s = strings[i];
+            sb.Append($"{s.Offset}  {s.Address} (len={s.Length}): \"{s.Text}\"");
+            if (i + 1 < strings.Count)
+            {
+                sb.AppendLine();
+            }
+        }
+        return sb.ToString();
+    }
+
+    public static (List<MemoryPointerEntry> Entries, string FormattedText) FormatMemoryPointers(
+        byte[]? buffer,
+        ulong baseAddress,
+        Func<ulong, string?>? symbolResolver = null)
+    {
+        var entries = new List<MemoryPointerEntry>();
+        if (buffer == null || buffer.Length < 8)
+        {
+            return (entries, string.Empty);
+        }
+
+        var sb = new StringBuilder();
+        for (int i = 0; i + 8 <= buffer.Length; i += 8)
+        {
+            ulong val = BitConverter.ToUInt64(buffer, i);
+            string? sym = (val >= 0x10000 && symbolResolver != null) ? symbolResolver(val) : null;
+            var entry = new MemoryPointerEntry
+            {
+                Offset = $"+0x{i:X4}",
+                Address = $"0x{baseAddress + (ulong)i:X16}",
+                ValueHex = $"0x{val:X16}",
+                ResolvedSymbol = string.IsNullOrWhiteSpace(sym) ? null : sym
+            };
+            entries.Add(entry);
+
+            sb.Append($"{entry.Offset}  {entry.Address}: {entry.ValueHex}");
+            if (!string.IsNullOrWhiteSpace(entry.ResolvedSymbol))
+            {
+                sb.Append($"  ({entry.ResolvedSymbol})");
+            }
+            if (i + 16 <= buffer.Length)
+            {
+                sb.AppendLine();
+            }
+        }
+
+        return (entries, sb.ToString());
+    }
+
+    public static List<DisassemblyInstruction> DisassembleMemoryBytesWithContext(
+        byte[]? codeBytes,
+        ulong bufferStartAddress,
+        ulong targetAddress,
+        int bitness = 64,
+        int instructionCount = 30,
+        int instructionsBefore = 8,
+        Func<ulong, string?>? callTargetResolver = null,
+        Func<ulong, int, byte[]?>? readMemory = null)
+    {
+        if (codeBytes == null || codeBytes.Length == 0 || targetAddress < bufferStartAddress)
+        {
+            return new List<DisassemblyInstruction>();
+        }
+
+        int targetOffset = (int)(targetAddress - bufferStartAddress);
+        if (targetOffset >= codeBytes.Length)
+        {
+            return new List<DisassemblyInstruction>();
+        }
+
+        // Synchronize instruction stream before targetAddress when instructionsBefore > 0
+        int bestStartOffset = targetOffset;
+        if (instructionsBefore > 0 && targetOffset > 0)
+        {
+            int maxLookback = Math.Min(targetOffset, Math.Max(64, instructionsBefore * 8));
+            for (int candidate = targetOffset - maxLookback; candidate < targetOffset; candidate++)
+            {
+                if (TryDecodeLandingOnTarget(codeBytes, bufferStartAddress, candidate, targetOffset, bitness, out int countBefore))
+                {
+                    if (countBefore >= instructionsBefore || candidate == targetOffset - maxLookback)
+                    {
+                        bestStartOffset = candidate;
+                        break;
+                    }
+                    bestStartOffset = candidate;
+                }
+            }
+        }
+
+        var allDecoded = new List<DisassemblyInstruction>();
+        try
+        {
+            int sliceLen = codeBytes.Length - bestStartOffset;
+            var slice = new byte[sliceLen];
+            Buffer.BlockCopy(codeBytes, bestStartOffset, slice, 0, sliceLen);
+
+            ulong startIp = bufferStartAddress + (ulong)bestStartOffset;
+            var codeReader = new ByteArrayCodeReader(slice);
+            var decoder = Iced.Intel.Decoder.Create(bitness, codeReader, startIp);
+            var formatter = new IntelFormatter();
+            var output = new StringOutput();
+
+            int maxDecode = instructionCount + instructionsBefore + 32;
+            int targetIdx = -1;
+
+            while (codeReader.CanReadByte && allDecoded.Count < maxDecode)
+            {
+                decoder.Decode(out var instruction);
+                output.Reset();
+                formatter.Format(instruction, output);
+
+                var ip = instruction.IP;
+                var len = instruction.Length;
+                var offInSlice = (int)(ip - startIp);
+
+                string bytesHex = string.Empty;
+                if (offInSlice >= 0 && offInSlice + len <= slice.Length)
+                {
+                    var hexParts = new string[len];
+                    for (int i = 0; i < len; i++)
+                    {
+                        hexParts[i] = slice[offInSlice + i].ToString("X2");
+                    }
+                    bytesHex = string.Join(" ", hexParts);
+                }
+
+                string? resolvedSym = ResolveCallOrJumpTarget(instruction, callTargetResolver, readMemory, bitness);
+                bool isCurrent = ip == targetAddress;
+                if (isCurrent)
+                {
+                    targetIdx = allDecoded.Count;
+                }
+
+                allDecoded.Add(new DisassemblyInstruction
+                {
+                    Address = bitness == 64 ? $"0x{ip:X16}" : $"0x{ip:X8}",
+                    Bytes = bytesHex,
+                    Instruction = output.ToString(),
+                    Symbol = resolvedSym,
+                    IsCurrentInstruction = isCurrent
+                });
+
+                if (targetIdx >= 0 && allDecoded.Count - targetIdx >= instructionCount - Math.Min(targetIdx, instructionsBefore))
+                {
+                    break;
+                }
+            }
+
+            if (targetIdx > instructionsBefore)
+            {
+                int skip = targetIdx - instructionsBefore;
+                allDecoded = allDecoded.GetRange(skip, Math.Min(instructionCount, allDecoded.Count - skip));
+            }
+            else if (allDecoded.Count > instructionCount)
+            {
+                allDecoded = allDecoded.GetRange(0, instructionCount);
+            }
+        }
+        catch
+        {
+            // Ignore decoding errors gracefully
+        }
+
+        return allDecoded;
+    }
+
+    private static bool TryDecodeLandingOnTarget(
+        byte[] codeBytes,
+        ulong bufferStartAddress,
+        int candidateOffset,
+        int targetOffset,
+        int bitness,
+        out int instructionCountBeforeTarget)
+    {
+        instructionCountBeforeTarget = 0;
+        if (candidateOffset < 0 || candidateOffset >= targetOffset)
+        {
+            return false;
+        }
+
+        int len = targetOffset - candidateOffset;
+        var slice = new byte[len];
+        Buffer.BlockCopy(codeBytes, candidateOffset, slice, 0, len);
+
+        var reader = new ByteArrayCodeReader(slice);
+        var decoder = Iced.Intel.Decoder.Create(bitness, reader, bufferStartAddress + (ulong)candidateOffset);
+        int count = 0;
+        while (reader.CanReadByte)
+        {
+            decoder.Decode(out var inst);
+            if (inst.IsInvalid)
+            {
+                return false;
+            }
+            count++;
+            ulong nextIp = inst.NextIP;
+            ulong targetIp = bufferStartAddress + (ulong)targetOffset;
+            if (nextIp == targetIp)
+            {
+                instructionCountBeforeTarget = count;
+                return true;
+            }
+            if (nextIp > targetIp)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
+    private static string? ResolveCallOrJumpTarget(
+        Instruction instruction,
+        Func<ulong, string?>? callTargetResolver,
+        Func<ulong, int, byte[]?>? readMemory,
+        int bitness)
+    {
+        if (callTargetResolver == null)
+        {
+            return null;
+        }
+
+        if (instruction.FlowControl != FlowControl.Call &&
+            instruction.FlowControl != FlowControl.UnconditionalBranch)
+        {
+            return null;
+        }
+
+        // Direct call/jmp rel32
+        if (instruction.Op0Kind == OpKind.NearBranch64 || instruction.Op0Kind == OpKind.NearBranch32)
+        {
+            ulong target = instruction.NearBranchTarget;
+            if (target == 0)
+            {
+                return null;
+            }
+
+            // Check if target is an IAT jmp thunk: FF 25 [disp32]
+            if (readMemory != null && bitness == 64)
+            {
+                var stubBytes = readMemory(target, 6);
+                if (stubBytes != null && stubBytes.Length >= 6 && stubBytes[0] == 0xFF && stubBytes[1] == 0x25)
+                {
+                    int disp = BitConverter.ToInt32(stubBytes, 2);
+                    ulong iatAddr = (ulong)((long)target + 6 + disp);
+                    var ptrBytes = readMemory(iatAddr, 8);
+                    if (ptrBytes != null && ptrBytes.Length == 8)
+                    {
+                        ulong realTarget = BitConverter.ToUInt64(ptrBytes, 0);
+                        var thunkSym = callTargetResolver(realTarget);
+                        if (!string.IsNullOrWhiteSpace(thunkSym))
+                        {
+                            return thunkSym;
+                        }
+                    }
+                }
+            }
+
+            return callTargetResolver(target);
+        }
+
+        // Indirect call/jmp [rip+disp32] (IAT)
+        if (instruction.IsIPRelativeMemoryOperand && readMemory != null)
+        {
+            ulong memAddr = instruction.IPRelativeMemoryAddress;
+            int ptrSize = bitness == 64 ? 8 : 4;
+            var ptrBytes = readMemory(memAddr, ptrSize);
+            if (ptrBytes != null && ptrBytes.Length == ptrSize)
+            {
+                ulong realTarget = ptrSize == 8
+                    ? BitConverter.ToUInt64(ptrBytes, 0)
+                    : BitConverter.ToUInt32(ptrBytes, 0);
+                if (realTarget > 0x10000)
+                {
+                    return callTargetResolver(realTarget);
+                }
+            }
+        }
+
+        return null;
     }
 }

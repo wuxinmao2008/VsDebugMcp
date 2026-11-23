@@ -4,7 +4,7 @@
 
 - 目标：参考 Qt Creator MCP 插件，为 Visual Studio 全系列（VS 2017 ~ VS 2026 / VS 15.x ~ 18.x）提供类似能力，将 IDE 的构建、调试、测试、输出、项目/文件和代码搜索能力通过 MCP 暴露给外部 agent。
 
-- 阶段：Phase 0 ~ Phase 8F 全部完成开发与在线实测闭环，61 个 MCP 工具全量就绪。已原生支持 CMake/CTest、Minidump 事后崩溃分析、多线程死锁透视(~*k)、活动线程切换、WinDbg 语法自适应、类型化指针链内存探测、以及 C++/Qt/CUDA 调试环境变量动态求值展开与 Win32 环境块无缝注入。全版本架构已覆盖 VS 2017 ~ VS 2026。
+- 阶段：Phase 0 ~ Phase 8F 全部完成开发与在线实测闭环，62 个 MCP 工具全量就绪。已原生支持 CMake/CTest、Minidump 事后崩溃分析、无 PDB 导出表符号解析与栈回溯、多线程死锁透视(~*k)、活动线程切换、WinDbg 语法自适应、类型化指针链内存探测、以及 C++/Qt/CUDA 调试环境变量动态求值展开与 Win32 环境块无缝注入。全版本架构已覆盖 VS 2017 ~ VS 2026。
 
 - 核心设计原则：**不重复提供 Agent 宿主已有的通用能力**（通用全盘搜索、通用读盘、修改文件行等交由 Agent 原生处理），集中提供 Visual Studio 独有的 IDE 上下文（项目工程树、构建生命周期、构建日志输出、调试器状态诊断）。
 
@@ -37,11 +37,11 @@
 | **Phase 8E** | v0.1.28 | 多线程活动线程自由切换、全线程死锁全景透视 (~*k)、WinDbg 语法自适应与类型化指针链内存探测 | [Phase 8E 报告](docs/phase8e-thread-context-and-deadlock-analysis-report.md) |
 | **Phase 8F** | v0.1.29 | C++/Qt/CUDA 调试环境变量动态展开、MSBuild 宏主动求值与 Win32 双 Null 标准环境块无缝注入 | [Phase 8F 报告](docs/phase8f-debug-environment-and-toolchain-injection-report.md) |
 
-## 当前系统状态与能力全景 (v0.1.29.0)
+## 当前系统状态与能力全景 (v0.1.30.0)
 
-当前 VsDebugMcp 已在 Visual Studio 2017 ~ 2026 全系列提供全量 **61 项 MCP 工具**，单元测试通过率 **349/349 PASS (100%)**。
+当前 VsDebugMcp 已在 Visual Studio 2017 ~ 2026 全系列提供全量 **62 项 MCP 工具**，单元测试通过率 **363/363 PASS (100%)**。
 
-### 核心能力子系统矩阵 (61 Tools)
+### 核心能力子系统矩阵 (62 Tools)
 
 1. **项目与工作区子系统 (8 项)**：
    - 解决方案与工程结构：`vs_get_projects_in_solution`, `vs_get_files_in_project`, `vs_get_active_document`, `vs_navigate_to`, `vs_get_solution_configurations`
@@ -56,16 +56,16 @@
    - 线程与死锁透视：`vs_debugger_get_threads`, `vs_debugger_switch_thread`, `vs_debugger_get_all_threads_call_stacks` (等效 WinDbg `~*k`)
    - 堆栈与变量探针：`vs_debugger_get_call_stack`, `vs_debugger_get_locals`, `vs_debugger_evaluate_expr`, `vs_debugger_evaluate_expressions`
    - 进程与模块：`vs_debugger_attach`, `vs_debugger_get_modules`, `vs_debugger_auto_attach`, `vs_debugger_get_logs`
-5. **事后转储与底层逆向透视子系统 (9 项)**：
-   - `vs_debugger_open_dump`, `vs_debugger_get_crash_summary`, `vs_debugger_get_registers`, `vs_debugger_get_disassembly` (纯托管 Iced), `vs_debugger_read_memory`, `vs_debugger_read_memory_typed` (指针链与类型化), `vs_debugger_dump_pointers` (WinDbg dps), `vs_debugger_query_memory` (WinDbg !address), `vs_debugger_load_symbols`
+5. **事后转储与底层逆向透视子系统 (10 项)**：
+   - `vs_debugger_open_dump`, `vs_debugger_get_crash_summary`, `vs_debugger_get_registers` (支持 `frameIndex` 栈回溯), `vs_debugger_get_disassembly` (Dump 优先直读 `minidump_stream` + Iced + 调用目标导出符号注解), `vs_debugger_resolve_symbol` (无 PDB 导出表符号解析), `vs_debugger_read_memory` (支持 `pointers`/`utf16` 视图), `vs_debugger_read_memory_typed` (指针链与类型化), `vs_debugger_dump_pointers` (WinDbg dps), `vs_debugger_query_memory` (WinDbg !address), `vs_debugger_load_symbols`
 6. **基础设施与自省 (2 项)**：
    - `vs_health`, `vs_report_issue`, `vs_get_system_info`
 
 ### 自动化与部署状态
 
-- Protocol 跨框架测试：`136/136` PASS（68 net8.0 + 68 net472）。
-- Host 全量协议与路由测试：`213/213` PASS。
-- 自动化测试通过率：**349/349 PASS (100%)**。
+- Protocol 跨框架测试：`144/144` PASS（72 net8.0 + 72 net472）。
+- Host 全量协议与路由测试：`219/219` PASS。
+- 自动化测试通过率：**363/363 PASS (100%)**。
 - 双架构双包编译：`VsDebugMcp.Vsix` (VS 2022~2026 64-bit, ~8.2MB) 与 `VsDebugMcp.Vsix.2019` (VS 2017~2019 32-bit, ~7.8MB)。
 
 ## 核心依据
@@ -341,7 +341,7 @@ MCP 2026 规范弱化 transport session，因此调试状态由显式句柄全�
 
 ## 下一阶段演进展望
 
-当前状态：Phase 0 ~ Phase 8F 全部完成，版本已迭代至 **v0.1.29.0**，全量提供 **61 个 MCP 工具**，跨 `.NET 8` 和 `.NET Framework 4.7.2` 的 **349 项单元测试 100% PASS**。
+当前状态：Phase 0 ~ Phase 8F 全部完成，版本已迭代至 **v0.1.30.0**，全量提供 **62 个 MCP 工具**，跨 `.NET 8` 和 `.NET Framework 4.7.2` 的 **363 项单元测试 100% PASS**。
 
 后续演进主要聚焦于高价值生态与高级调试拓展：
 
