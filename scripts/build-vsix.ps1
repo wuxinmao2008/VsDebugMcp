@@ -107,51 +107,26 @@ if (-not $msbuildPath) {
 
 Write-Host "Using MSBuild: $msbuildPath" -ForegroundColor Green
 
-# 4. Detect supported vs2026* TFM from host Visual Studio SDK (avoids NU1105 across VS 18.x updates)
-$supportedTfmsFile = Join-Path $vsInstallRoot "MSBuild\Sdks\Microsoft.VisualStudio.SDK.Build\sdk\Microsoft.VisualStudio.SupportedTargetFrameworks.props"
-$detectedVs2026Tfm = $null
-if (Test-Path $supportedTfmsFile) {
-    $propsText = Get-Content -Raw -Path $supportedTfmsFile
-    $m = [regex]::Match($propsText, "'(vs2026[^']*)'")
-    if ($m.Success) {
-        $detectedVs2026Tfm = $m.Groups[1].Value
-    }
-}
-
-# 5. Determine tasks to execute
+# 4. Determine tasks to execute
+# Note: Use standard 'net48' TFM for VS 2022~2026 in-process VSSDK VSIX so NuGet restore
+# does not depend on host-specific vs2022/vs2026_* TFM aliases across VS 18.x updates.
 $buildTasks = @()
 
 if ($TargetVs -eq "2019" -or $TargetVs -eq "2017") {
     $buildTasks += @{ Name = "VS 2017 / 2019 (v15.x / v16.x)"; Project = $projectPath2019; Tfm = $null }
 }
-elseif ($TargetVs -eq "2022") {
-    $buildTasks += @{ Name = "VS 2022 (v17.x)"; Project = $projectPath2026; Tfm = "vs2022" }
-}
-elseif ($TargetVs -eq "2026") {
-    $tfm2026 = if ($VsixTargetFramework) { $VsixTargetFramework } elseif ($detectedVs2026Tfm) { $detectedVs2026Tfm } else { "vs2022" }
-    $buildTasks += @{ Name = "VS 2026 (v18.x - $tfm2026)"; Project = $projectPath2026; Tfm = $tfm2026 }
+elseif ($TargetVs -eq "2022" -or $TargetVs -eq "2026") {
+    $tfm = if ($VsixTargetFramework) { $VsixTargetFramework } else { "net48" }
+    $buildTasks += @{ Name = "VS 2022 ~ 2026 (v17.14+ / $tfm)"; Project = $projectPath2026; Tfm = $tfm }
 }
 elseif ($TargetVs -eq "All") {
-    if ($detectedVs2026Tfm) {
-        $buildTasks += @{ Name = "VS 2026 (v18.x - $detectedVs2026Tfm)"; Project = $projectPath2026; Tfm = $detectedVs2026Tfm }
-    }
-    else {
-        Write-Host "Host SDK does not define a separate vs2026* TFM; using vs2022 ([17.14,)) for VS 2022~2026." -ForegroundColor Yellow
-    }
-    $buildTasks += @{ Name = "VS 2022 (v17.x)"; Project = $projectPath2026; Tfm = "vs2022" }
+    $tfm = if ($VsixTargetFramework) { $VsixTargetFramework } else { "net48" }
+    $buildTasks += @{ Name = "VS 2022 ~ 2026 (v17.14+ / $tfm)"; Project = $projectPath2026; Tfm = $tfm }
     $buildTasks += @{ Name = "VS 2017 / 2019 (v15.x / v16.x)"; Project = $projectPath2019; Tfm = $null }
 }
 else {
     # Auto
-    $autoTfm = $VsixTargetFramework
-    if (-not $autoTfm) {
-        if ($vsInstallationVersion -and $vsInstallationVersion.StartsWith("18.") -and $detectedVs2026Tfm) {
-            $autoTfm = $detectedVs2026Tfm
-        }
-        else {
-            $autoTfm = "vs2022"
-        }
-    }
+    $autoTfm = if ($VsixTargetFramework) { $VsixTargetFramework } else { "net48" }
     $buildTasks += @{ Name = "Auto ($autoTfm)"; Project = $projectPath2026; Tfm = $autoTfm }
 }
 

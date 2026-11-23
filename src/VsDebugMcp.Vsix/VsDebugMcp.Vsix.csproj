@@ -1,8 +1,8 @@
 
 <Project Sdk="Microsoft.VisualStudio.Sdk.Build">
   <PropertyGroup>
-    <VsixTargetFramework Condition="'$(VsixTargetFramework)' == ''">vs2022</VsixTargetFramework>
-    <TargetFrameworks>$(VsixTargetFramework)</TargetFrameworks>
+    <VsixTargetFramework Condition="'$(VsixTargetFramework)' == ''">net48</VsixTargetFramework>
+    <TargetFramework>$(VsixTargetFramework)</TargetFramework>
     <GeneratePkgDefFile>True</GeneratePkgDefFile>
     <DeployExtension>false</DeployExtension>
     <ExtensionType>VSSDK</ExtensionType>
