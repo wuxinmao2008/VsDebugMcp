@@ -887,6 +887,15 @@ public sealed class VisualStudioInstanceDescriptor
 
     [DataMember(Name = "lastHeartbeatUtc", Order = 9)]
     public string LastHeartbeatUtc { get; set; } = string.Empty;
+
+    [DataMember(Name = "isDebugging", Order = 10, EmitDefaultValue = false)]
+    public bool IsDebugging { get; set; }
+
+    [DataMember(Name = "debugMode", Order = 11, EmitDefaultValue = false)]
+    public string? DebugMode { get; set; }
+
+    [DataMember(Name = "debugTarget", Order = 12, EmitDefaultValue = false)]
+    public string? DebugTarget { get; set; }
 }
 
 [DataContract]
@@ -2739,6 +2748,28 @@ public sealed class DebuggerGetAllThreadsCallStacksRequest
 
     [DataMember(Name = "vsInstanceId", Order = 3, EmitDefaultValue = false)]
     public string? VsInstanceId { get; set; }
+
+    [DataMember(Name = "compact", Order = 4, EmitDefaultValue = false)]
+    public bool? Compact { get; set; }
+
+    [DataMember(Name = "collapseIdleSystemThreads", Order = 5, EmitDefaultValue = false)]
+    public bool? CollapseIdleSystemThreads { get; set; }
+}
+
+[DataContract]
+public sealed class CollapsedThreadGroup
+{
+    [DataMember(Name = "count", Order = 1)]
+    public int Count { get; set; }
+
+    [DataMember(Name = "threadIds", Order = 2)]
+    public List<int> ThreadIds { get; set; } = new();
+
+    [DataMember(Name = "waitingHeuristic", Order = 3, EmitDefaultValue = false)]
+    public string? WaitingHeuristic { get; set; }
+
+    [DataMember(Name = "topFrame", Order = 4, EmitDefaultValue = false)]
+    public string? TopFrame { get; set; }
 }
 
 [DataContract]
@@ -2795,6 +2826,12 @@ public sealed class DebuggerGetAllThreadsCallStacksResponse
 
     [DataMember(Name = "warnings", Order = 6)]
     public List<BridgeWarning> Warnings { get; set; } = new();
+
+    [DataMember(Name = "collapsedThreadsCount", Order = 7, EmitDefaultValue = false)]
+    public int CollapsedThreadsCount { get; set; }
+
+    [DataMember(Name = "collapsedThreadGroups", Order = 8, EmitDefaultValue = false)]
+    public List<CollapsedThreadGroup>? CollapsedThreadGroups { get; set; }
 }
 
 [DataContract]

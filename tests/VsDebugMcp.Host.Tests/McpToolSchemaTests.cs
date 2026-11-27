@@ -98,6 +98,8 @@ public sealed class McpToolSchemaTests
     [InlineData(nameof(McpTools.NavigateToAsync), "column")]
     [InlineData(nameof(McpTools.NavigateToAsync), "vsInstanceId")]
     [InlineData(nameof(McpTools.GetSolutionConfigurationsAsync), "vsInstanceId")]
+    [InlineData(nameof(McpTools.DebuggerGetAllThreadsCallStacksAsync), "compact")]
+    [InlineData(nameof(McpTools.DebuggerGetAllThreadsCallStacksAsync), "collapseIdleSystemThreads")]
     [InlineData(nameof(McpTools.DebuggerListBreakpointsAsync), "filePath")]
     [InlineData(nameof(McpTools.DebuggerListBreakpointsAsync), "enabledOnly")]
     [InlineData(nameof(McpTools.DebuggerListBreakpointsAsync), "vsInstanceId")]

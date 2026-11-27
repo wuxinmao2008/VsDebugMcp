@@ -377,7 +377,9 @@ public interface IBridgeService
         int? maxFramesPerThread,
         bool? userCodeOnly,
         string? vsInstanceId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool? compact = null,
+        bool? collapseIdleSystemThreads = null);
 
     Task<DebuggerReadMemoryTypedResponse> DebuggerReadMemoryTypedAsync(
         string address,
@@ -1429,7 +1431,9 @@ public sealed class BridgeService : IBridgeService
         int? maxFramesPerThread,
         bool? userCodeOnly,
         string? vsInstanceId,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken,
+        bool? compact = null,
+        bool? collapseIdleSystemThreads = null) =>
         ExecuteAsync(
             _registry.Resolve(vsInstanceId),
             client => client.DebuggerGetAllThreadsCallStacksAsync(
@@ -1437,7 +1441,9 @@ public sealed class BridgeService : IBridgeService
                 {
                     MaxFramesPerThread = maxFramesPerThread,
                     UserCodeOnly = userCodeOnly,
-                    VsInstanceId = vsInstanceId
+                    VsInstanceId = vsInstanceId,
+                    Compact = compact,
+                    CollapseIdleSystemThreads = collapseIdleSystemThreads
                 },
                 cancellationToken),
             cancellationToken);

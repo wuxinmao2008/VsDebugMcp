@@ -5861,6 +5861,8 @@ internal sealed class DebuggerProvider
 
 		var maxFramesPerThread = Clamp(request.MaxFramesPerThread ?? 5, 1, 50);
 		var userCodeOnly = request.UserCodeOnly ?? false;
+		var compact = request.Compact ?? false;
+		var collapseIdle = request.CollapseIdleSystemThreads ?? compact;
 
 		var summaries = new List<ThreadCallStackSummary>();
 		var deadlockWarnings = new List<string>();
@@ -5984,14 +5986,82 @@ internal sealed class DebuggerProvider
 			deadlockWarnings.Add($"Lock contention detected across multiple threads [{string.Join(", ", lockContentionThreads)}]. Check for potential circular mutex/CriticalSection locking.");
 		}
 
+		if (compact)
+		{
+			foreach (var thSummary in summaries)
+			{
+				foreach (var f in thSummary.Frames)
+				{
+					if (!string.IsNullOrWhiteSpace(f.Module))
+					{
+						f.Module = Path.GetFileName(f.Module);
+					}
+					if (!string.IsNullOrWhiteSpace(f.FileName))
+					{
+						f.FileName = Path.GetFileName(f.FileName);
+					}
+					f.Language = null;
+				}
+			}
+		}
+
+		var totalThreads = summaries.Count;
+		int collapsedCount = 0;
+		List<CollapsedThreadGroup>? collapsedGroups = null;
+
+		if (collapseIdle && summaries.Count > 0)
+		{
+			var activeThreads = new List<ThreadCallStackSummary>();
+			var groupMap = new Dictionary<(string Heuristic, string TopFrame), CollapsedThreadGroup>();
+
+			foreach (var thSummary in summaries)
+			{
+				bool isIdleSystemThread =
+					thSummary.ThreadId != currentThreadId &&
+					string.IsNullOrEmpty(thSummary.FirstUserFrame) &&
+					!lockContentionThreads.Contains(thSummary.ThreadId) &&
+					!nestedEventLoopThreads.Contains(thSummary.ThreadId);
+
+				if (!isIdleSystemThread)
+				{
+					activeThreads.Add(thSummary);
+					continue;
+				}
+
+				collapsedCount++;
+				var key = (thSummary.WaitingHeuristic ?? string.Empty, thSummary.TopFrame ?? string.Empty);
+				if (!groupMap.TryGetValue(key, out var group))
+				{
+					group = new CollapsedThreadGroup
+					{
+						WaitingHeuristic = thSummary.WaitingHeuristic,
+						TopFrame = thSummary.TopFrame
+					};
+					groupMap[key] = group;
+				}
+				group.Count++;
+				group.ThreadIds.Add(thSummary.ThreadId);
+			}
+
+			summaries = activeThreads;
+			if (groupMap.Count > 0)
+			{
+				collapsedGroups = groupMap.Values
+					.OrderByDescending(g => g.Count)
+					.ToList();
+			}
+		}
+
 		return new DebuggerGetAllThreadsCallStacksResponse
 		{
 			VsInstanceId = _vsInstanceId,
 			CurrentThreadId = currentThreadId,
-			TotalThreads = summaries.Count,
+			TotalThreads = totalThreads,
 			Threads = summaries,
 			DeadlockWarnings = deadlockWarnings,
-			Warnings = new List<BridgeWarning>()
+			Warnings = new List<BridgeWarning>(),
+			CollapsedThreadsCount = collapsedCount,
+			CollapsedThreadGroups = collapsedGroups
 		};
 	}
 
@@ -6109,7 +6179,27 @@ internal sealed class DebuggerProvider
 			}
 
 			// Format by requested type
-			if (requestedType == "ascii_string" || requestedType == "da" || requestedType == "string")
+			if (QtMemoryParser.IsQtStringType(requestedType))
+			{
+				var maxChars = Clamp(request.Length ?? 256, 1, 4096);
+				var qtResult = QtMemoryParser.TryReadQtStringOrByteArray(
+					resolvedAddr,
+					requestedType,
+					ptrSize,
+					maxChars,
+					(addr, len) => ReadRawMemoryBytesInternal(dte, debugger, addr, len, out readSource));
+				if (!qtResult.Success)
+				{
+					throw new DebuggerProviderException(
+						BridgeErrorCodes.MemoryReadFailed,
+						qtResult.Error ?? $"Failed to parse Qt string at 0x{resolvedAddr:X16}.");
+				}
+
+				bytesRead = qtResult.BytesRead;
+				stringVal = qtResult.Value;
+				numericVal = $"length={qtResult.Length}, layout={qtResult.DetectedLayout}";
+			}
+			else if (requestedType == "ascii_string" || requestedType == "da" || requestedType == "string")
 			{
 				var maxLen = Clamp(request.Length ?? 256, 1, 4096);
 				var raw = ReadRawMemoryBytesInternal(dte, debugger, resolvedAddr, maxLen, out readSource);

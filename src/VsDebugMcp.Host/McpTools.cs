@@ -1076,13 +1076,17 @@ public sealed class McpTools
     public Task<DebuggerGetAllThreadsCallStacksResponse> DebuggerGetAllThreadsCallStacksAsync(
         [Description("Maximum number of frames to retrieve per thread (default 5, range 1..50).")] int? maxFramesPerThread = null,
         [Description("Whether to filter out external system runtime frames and only return user code frames. Defaults to false.")] bool? userCodeOnly = null,
+        [Description("When true, trims frame module/file paths to filenames, omits language metadata, and defaults collapseIdleSystemThreads to true to keep output concise.")] bool? compact = null,
+        [Description("When true, folds non-current threads that have no user code frames and no lock contention/nested event loop into grouped summaries (collapsedThreadGroups).")] bool? collapseIdleSystemThreads = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
         InvokeAsync(() => _bridgeService.DebuggerGetAllThreadsCallStacksAsync(
             maxFramesPerThread,
             userCodeOnly,
             vsInstanceId,
-            cancellationToken));
+            cancellationToken,
+            compact,
+            collapseIdleSystemThreads));
 
     [McpServerTool(
         Name = "vs_debugger_read_memory_typed",
@@ -1090,10 +1094,10 @@ public sealed class McpTools
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads and formats process or dump memory as typed primitives, strings, or pointer chains while paused in break mode. Supports 'ascii_string' (da), 'unicode_string' (du / UTF-16), 'utf8_string', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers' (dps), and pointer chains (e.g. '0x7ffa1234->+0x18->+0x8' or 'PrintConfigDll!g_ptr->+0x20').")]
+    [Description("Reads and formats process or dump memory as typed primitives, strings, Qt strings (QString/QByteArray), or pointer chains while paused in break mode. Supports 'ascii_string' (da), 'unicode_string' (du / UTF-16), 'utf8_string', 'qstring' (auto-detects Qt 5/Qt 6), 'qt5_qstring', 'qt6_qstring', 'qbytearray', 'qt5_qbytearray', 'qt6_qbytearray', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers' (dps), and pointer chains (e.g. '0x7ffa1234->+0x18->+0x8' or 'PrintConfigDll!g_ptr->+0x20').")]
     public Task<DebuggerReadMemoryTypedResponse> DebuggerReadMemoryTypedAsync(
         [Description("Target memory address expression, register, or pointer chain (e.g. '0x7FFA1234', 'PrintConfigDll!g_ptr->+0x18', 'rsp'). Supports WinDbg syntax like 'Module!Func+offset' and 'Module+offset'.")] string address,
-        [Description("Requested data type: 'ascii_string' (da), 'unicode_string' (du), 'utf8_string', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers', or 'pointer_chain'. Defaults to 'ascii_string'.")] string? type = null,
+        [Description("Requested data type: 'ascii_string' (da), 'unicode_string' (du), 'utf8_string', 'qstring', 'qt5_qstring', 'qt6_qstring', 'qbytearray', 'qt5_qbytearray', 'qt6_qbytearray', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers', or 'pointer_chain'. Defaults to 'ascii_string'.")] string? type = null,
         [Description("Optional maximum length or element count. For strings, max characters (default 256). For pointers, number of pointers (default 16).")] int? length = null,
         [Description("Optional pointer word size in bytes (4 or 8, defaults to 8 on 64-bit).")] int? pointerSize = null,
         [Description("Optional thread ID for evaluating address context. Defaults to current active thread.")] int? threadId = null,

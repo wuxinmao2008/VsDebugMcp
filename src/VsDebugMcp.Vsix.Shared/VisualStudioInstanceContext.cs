@@ -38,6 +38,9 @@ internal sealed class VisualStudioInstanceContext
     {
         var solutionName = string.Empty;
         var solutionFilePath = string.Empty;
+        var isDebugging = false;
+        string? debugMode = null;
+        string? debugTarget = null;
         try
         {
             await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
@@ -46,6 +49,34 @@ internal sealed class VisualStudioInstanceContext
             solutionName = string.IsNullOrWhiteSpace(solutionFilePath)
                 ? string.Empty
                 : Path.GetFileNameWithoutExtension(solutionFilePath);
+
+            try
+            {
+                var debugger = dte?.Debugger;
+                if (debugger != null)
+                {
+                    var mode = debugger.CurrentMode;
+                    isDebugging = mode != dbgDebugMode.dbgDesignMode;
+                    debugMode = mode switch
+                    {
+                        dbgDebugMode.dbgBreakMode => "break",
+                        dbgDebugMode.dbgRunMode => "run",
+                        _ => "design"
+                    };
+
+                    if (isDebugging)
+                    {
+                        var procName = debugger.CurrentProcess?.Name;
+                        if (!string.IsNullOrWhiteSpace(procName))
+                        {
+                            debugTarget = Path.GetFileName(procName);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
         }
         catch (OperationCanceledException)
         {
@@ -63,7 +94,10 @@ internal sealed class VisualStudioInstanceContext
             VisualStudioVersion = GetVisualStudioVersion(),
             SolutionName = solutionName,
             SolutionFilePath = solutionFilePath,
-            BridgePipeName = BridgePipeName
+            BridgePipeName = BridgePipeName,
+            IsDebugging = isDebugging,
+            DebugMode = debugMode,
+            DebugTarget = debugTarget
         };
     }
 

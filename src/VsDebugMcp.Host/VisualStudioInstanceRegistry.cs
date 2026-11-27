@@ -64,6 +64,9 @@ public sealed class VisualStudioInstanceRegistry
             registered.VisualStudioVersion = instance.VisualStudioVersion;
             registered.SolutionName = instance.SolutionName;
             registered.SolutionFilePath = instance.SolutionFilePath;
+            registered.IsDebugging = instance.IsDebugging;
+            registered.DebugMode = instance.DebugMode;
+            registered.DebugTarget = instance.DebugTarget;
             registered.LastHeartbeatUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture);
             return new HeartbeatInstanceResponse { Accepted = true };
         }
@@ -203,6 +206,10 @@ public sealed class VisualStudioInstanceRegistry
                     instance.VisualStudioProcessId.ToString(CultureInfo.InvariantCulture) == normalized ||
                     instance.SolutionName.IndexOf(normalized, StringComparison.OrdinalIgnoreCase) >= 0 ||
                     instance.SolutionFilePath.IndexOf(normalized, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    (!string.IsNullOrEmpty(instance.DebugMode) &&
+                     instance.DebugMode.IndexOf(normalized, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                    (!string.IsNullOrEmpty(instance.DebugTarget) &&
+                     instance.DebugTarget.IndexOf(normalized, StringComparison.OrdinalIgnoreCase) >= 0) ||
                     (!string.IsNullOrEmpty(instance.SolutionFilePath) &&
                      Path.GetDirectoryName(instance.SolutionFilePath)?.IndexOf(normalized, StringComparison.OrdinalIgnoreCase) >= 0))
                 .OrderBy(instance => instance.VisualStudioProcessId)
@@ -304,6 +311,9 @@ public sealed class VisualStudioInstanceRegistry
         SolutionFilePath = source.SolutionFilePath,
         BridgePipeName = source.BridgePipeName,
         RegisteredAtUtc = source.RegisteredAtUtc,
-        LastHeartbeatUtc = source.LastHeartbeatUtc
+        LastHeartbeatUtc = source.LastHeartbeatUtc,
+        IsDebugging = source.IsDebugging,
+        DebugMode = source.DebugMode,
+        DebugTarget = source.DebugTarget
     };
 }
