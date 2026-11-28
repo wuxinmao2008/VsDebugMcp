@@ -493,6 +493,14 @@ public sealed class BridgeClient : IAsyncDisposable
             request,
             cancellationToken);
 
+    public Task<DebuggerSearchSymbolsResponse> DebuggerSearchSymbolsAsync(
+        DebuggerSearchSymbolsRequest request,
+        CancellationToken cancellationToken) =>
+        CallAsync<DebuggerSearchSymbolsRequest, DebuggerSearchSymbolsResponse>(
+            BridgeMethods.DebuggerSearchSymbols,
+            request,
+            cancellationToken);
+
     public Task<ShutdownResponse> ShutdownAsync(CancellationToken cancellationToken) =>
         CallAsync<object, ShutdownResponse>(BridgeMethods.Shutdown, new object(), cancellationToken);
 

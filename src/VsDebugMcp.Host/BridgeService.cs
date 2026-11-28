@@ -394,6 +394,14 @@ public interface IBridgeService
         string address,
         string? vsInstanceId,
         CancellationToken cancellationToken);
+
+    Task<DebuggerSearchSymbolsResponse> DebuggerSearchSymbolsAsync(
+        string pattern,
+        string? moduleFilter,
+        string? symbolKind,
+        int? maxResults,
+        string? vsInstanceId,
+        CancellationToken cancellationToken);
 }
 
 public sealed class BridgeService : IBridgeService
@@ -1481,6 +1489,27 @@ public sealed class BridgeService : IBridgeService
                 new DebuggerResolveSymbolRequest
                 {
                     Address = address,
+                    VsInstanceId = vsInstanceId
+                },
+                cancellationToken),
+            cancellationToken);
+
+    public Task<DebuggerSearchSymbolsResponse> DebuggerSearchSymbolsAsync(
+        string pattern,
+        string? moduleFilter,
+        string? symbolKind,
+        int? maxResults,
+        string? vsInstanceId,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(
+            _registry.Resolve(vsInstanceId),
+            client => client.DebuggerSearchSymbolsAsync(
+                new DebuggerSearchSymbolsRequest
+                {
+                    Pattern = pattern,
+                    ModuleFilter = moduleFilter,
+                    SymbolKind = symbolKind,
+                    MaxResults = maxResults,
                     VsInstanceId = vsInstanceId
                 },
                 cancellationToken),

@@ -6447,6 +6447,85 @@ internal sealed class DebuggerProvider
 		};
 	}
 
+	public async Task<DebuggerSearchSymbolsResponse> SearchSymbolsAsync(
+		DebuggerSearchSymbolsRequest request,
+		CancellationToken cancellationToken)
+	{
+		if (string.IsNullOrWhiteSpace(request.Pattern))
+		{
+			throw new DebuggerProviderException(BridgeErrorCodes.InvalidRequest, "Pattern is required.");
+		}
+
+		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
+
+		if (debugger.CurrentMode == dbgDebugMode.dbgDesignMode)
+		{
+			throw new DebuggerProviderException(
+				BridgeErrorCodes.DebuggerNotDebugging,
+				"Cannot search symbols when debugger is in design mode.");
+		}
+
+		var dumpPath = GetActiveDumpFilePath(dte, debugger);
+		var modules = CollectModuleRanges(debugger, dumpPath);
+
+		var symbolPaths = new List<string>();
+		try
+		{
+			var shellDebugger = await _package.GetServiceAsync(typeof(SVsShellDebugger));
+			if (shellDebugger is Microsoft.VisualStudio.Debugger.Interop.IVsDebuggerSymbolSettingsManager120A symMgr)
+			{
+				var settings = symMgr.GetCurrentSymbolSettings();
+				if (settings?.SymbolPaths != null)
+				{
+					for (int i = 0; i < settings.SymbolPaths.Count; i++)
+					{
+						var p = settings.SymbolPaths[i];
+						if (!string.IsNullOrWhiteSpace(p.Name) && p.IsEnabled)
+						{
+							symbolPaths.Add(p.Name);
+						}
+					}
+				}
+			}
+		}
+		catch
+		{
+		}
+
+		var maxResults = Clamp(request.MaxResults ?? 50, 1, 500);
+		var searchResult = await Task.Run(
+			() => PdbSymbolSearcher.Search(
+				request.Pattern,
+				request.ModuleFilter,
+				request.SymbolKind ?? "all",
+				maxResults,
+				modules,
+				symbolPaths),
+			cancellationToken).ConfigureAwait(false);
+
+		var warnings = new List<BridgeWarning>();
+		foreach (var w in searchResult.Warnings)
+		{
+			warnings.Add(new BridgeWarning
+			{
+				Code = "symbol_search_warning",
+				Message = w
+			});
+		}
+
+		return new DebuggerSearchSymbolsResponse
+		{
+			VsInstanceId = _vsInstanceId,
+			Pattern = request.Pattern,
+			Matches = searchResult.Matches,
+			ModulesSearched = searchResult.ModulesSearched,
+			ModulesWithSymbols = searchResult.ModulesWithSymbols,
+			Truncated = searchResult.Truncated,
+			Warnings = warnings
+		};
+	}
+
 	private static bool IsSystemModulePath(string? path)
 	{
 		if (string.IsNullOrWhiteSpace(path))

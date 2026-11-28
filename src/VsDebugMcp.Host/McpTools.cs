@@ -1129,6 +1129,28 @@ public sealed class McpTools
             cancellationToken));
 
     [McpServerTool(
+        Name = "vs_debugger_search_symbols",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Searches PDB symbols (globals, static singletons, functions) across loaded modules using WinDbg-style wildcards (e.g. 'MainApp!*PrinterService*instance*' or '*mCurrentTaskId*'). Useful in Release minidumps where function evaluation is unsupported, to locate static addresses for vs_debugger_read_memory_typed.")]
+    public Task<DebuggerSearchSymbolsResponse> DebuggerSearchSymbolsAsync(
+        [Description("Wildcard or substring symbol pattern, optionally prefixed with 'module!' (e.g. 'PrintApp!*PrinterService*instance*', '*g_customSignal*').")] string pattern,
+        [Description("Optional module name or wildcard filter (e.g. 'PrintApp.exe' or '*Print*'). Strongly recommended to avoid scanning all system DLLs.")] string? moduleFilter = null,
+        [Description("Optional symbol kind filter: 'all' (default), 'data' (globals/static variables), or 'function'.")] string? symbolKind = null,
+        [Description("Maximum number of matching symbols to return (default 50, range 1..500).")] int? maxResults = null,
+        [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
+        CancellationToken cancellationToken = default) =>
+        InvokeAsync(() => _bridgeService.DebuggerSearchSymbolsAsync(
+            pattern,
+            moduleFilter,
+            symbolKind,
+            maxResults,
+            vsInstanceId,
+            cancellationToken));
+
+    [McpServerTool(
         Name = "vs_report_mcp_issue",
         ReadOnly = false,
         Idempotent = false,

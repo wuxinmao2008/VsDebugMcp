@@ -2490,6 +2490,50 @@ public sealed class DebuggerResolveSymbolResponse
 }
 
 [DataContract]
+public sealed class DebuggerSearchSymbolsRequest
+{
+    [DataMember(Name = "pattern", Order = 1)]
+    public string Pattern { get; set; } = string.Empty;
+
+    [DataMember(Name = "moduleFilter", Order = 2, EmitDefaultValue = false)]
+    public string? ModuleFilter { get; set; }
+
+    [DataMember(Name = "symbolKind", Order = 3, EmitDefaultValue = false)]
+    public string? SymbolKind { get; set; }
+
+    [DataMember(Name = "maxResults", Order = 4, EmitDefaultValue = false)]
+    public int? MaxResults { get; set; }
+
+    [DataMember(Name = "vsInstanceId", Order = 5, EmitDefaultValue = false)]
+    public string? VsInstanceId { get; set; }
+}
+
+[DataContract]
+public sealed class DebuggerSearchSymbolsResponse
+{
+    [DataMember(Name = "vsInstanceId", Order = 1)]
+    public string VsInstanceId { get; set; } = string.Empty;
+
+    [DataMember(Name = "pattern", Order = 2)]
+    public string Pattern { get; set; } = string.Empty;
+
+    [DataMember(Name = "matches", Order = 3)]
+    public List<SymbolSearchMatch> Matches { get; set; } = new();
+
+    [DataMember(Name = "modulesSearched", Order = 4)]
+    public int ModulesSearched { get; set; }
+
+    [DataMember(Name = "modulesWithSymbols", Order = 5)]
+    public int ModulesWithSymbols { get; set; }
+
+    [DataMember(Name = "truncated", Order = 6)]
+    public bool Truncated { get; set; }
+
+    [DataMember(Name = "warnings", Order = 7)]
+    public List<BridgeWarning> Warnings { get; set; } = new();
+}
+
+[DataContract]
 public sealed class DebuggerGetCrashSummaryRequest
 {
     [DataMember(Name = "dumpPath", Order = 1, EmitDefaultValue = false)]

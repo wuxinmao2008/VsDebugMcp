@@ -1056,6 +1056,25 @@ internal sealed class BridgeServer : IDisposable
                 {
                     return (Failure(request.RequestId, ex.Code, ex.Message, false), false);
                 }
+            case BridgeMethods.DebuggerSearchSymbols:
+                try
+                {
+                    if (string.IsNullOrWhiteSpace(request.PayloadJson))
+                    {
+                        return (Failure(request.RequestId, BridgeErrorCodes.InvalidRequest, "The search symbols request payload is required.", false), false);
+                    }
+                    var payload = BridgeJson.Deserialize<DebuggerSearchSymbolsRequest>(request.PayloadJson!);
+                    var result = await _debuggerProvider.SearchSymbolsAsync(payload, cancellationToken);
+                    return (BridgeResponse.Success(request.RequestId, result), false);
+                }
+                catch (SerializationException)
+                {
+                    return (Failure(request.RequestId, BridgeErrorCodes.InvalidRequest, "The search symbols request payload is invalid.", false), false);
+                }
+                catch (DebuggerProviderException ex)
+                {
+                    return (Failure(request.RequestId, ex.Code, ex.Message, false), false);
+                }
             case BridgeMethods.GetActiveDocument:
                 try
                 {
@@ -1647,6 +1666,12 @@ internal sealed class BridgeServer : IDisposable
             new()
             {
                 Name = "vs_debugger_resolve_symbol",
+                Version = "0.1",
+                IsStub = false
+            },
+            new()
+            {
+                Name = "vs_debugger_search_symbols",
                 Version = "0.1",
                 IsStub = false
             }

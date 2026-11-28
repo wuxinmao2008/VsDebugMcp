@@ -100,6 +100,10 @@ public sealed class McpToolSchemaTests
     [InlineData(nameof(McpTools.GetSolutionConfigurationsAsync), "vsInstanceId")]
     [InlineData(nameof(McpTools.DebuggerGetAllThreadsCallStacksAsync), "compact")]
     [InlineData(nameof(McpTools.DebuggerGetAllThreadsCallStacksAsync), "collapseIdleSystemThreads")]
+    [InlineData(nameof(McpTools.DebuggerSearchSymbolsAsync), "moduleFilter")]
+    [InlineData(nameof(McpTools.DebuggerSearchSymbolsAsync), "symbolKind")]
+    [InlineData(nameof(McpTools.DebuggerSearchSymbolsAsync), "maxResults")]
+    [InlineData(nameof(McpTools.DebuggerSearchSymbolsAsync), "vsInstanceId")]
     [InlineData(nameof(McpTools.DebuggerListBreakpointsAsync), "filePath")]
     [InlineData(nameof(McpTools.DebuggerListBreakpointsAsync), "enabledOnly")]
     [InlineData(nameof(McpTools.DebuggerListBreakpointsAsync), "vsInstanceId")]
@@ -304,6 +308,7 @@ public sealed class McpToolSchemaTests
     [InlineData("vs_debugger_switch_thread", nameof(McpTools.DebuggerSwitchThreadAsync), false)]
     [InlineData("vs_debugger_get_all_threads_call_stacks", nameof(McpTools.DebuggerGetAllThreadsCallStacksAsync), true)]
     [InlineData("vs_debugger_read_memory_typed", nameof(McpTools.DebuggerReadMemoryTypedAsync), true)]
+    [InlineData("vs_debugger_search_symbols", nameof(McpTools.DebuggerSearchSymbolsAsync), true)]
     public void AllPhase8EToolsAreRegisteredWithCorrectMetadata(string expectedToolName, string methodName, bool expectedReadOnly)
     {
         var method = typeof(McpTools).GetMethod(methodName, BindingFlags.Instance | BindingFlags.Public);
@@ -317,14 +322,14 @@ public sealed class McpToolSchemaTests
     }
 
     [Fact]
-    public void Exactly62ToolsAreRegisteredOnMcpTools()
+    public void Exactly63ToolsAreRegisteredOnMcpTools()
     {
         var toolMethods = typeof(McpTools)
             .GetMethods(BindingFlags.Instance | BindingFlags.Public)
             .Where(m => m.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>() != null)
             .ToList();
 
-        Assert.Equal(62, toolMethods.Count);
+        Assert.Equal(63, toolMethods.Count);
     }
 
     [Theory]

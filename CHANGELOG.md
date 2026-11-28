@@ -5,6 +5,22 @@ All notable changes to the "VsDebugMcp" extension will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.31.0] - 2026-11-28
+
+### Added & Enhanced
+- **Release Minidump 现场排查四项能力增强**:
+  - **新增 PDB 通配符符号搜索 (`vs_debugger_search_symbols`, 工具 #63)**:
+    - 新增 `PdbSymbolSearcher`（基于 `dbghelp.dll` 的 `SymInitializeW` / `SymLoadModuleExW` / `SymEnumSymbolsW`），支持 WinDbg 风格的 `module!*pattern*` 语法、大小写不敏感通配符与 C++ 反修饰名匹配，以及按 `data` / `function` / `all` 过滤。
+    - 即使在 Release minidump 无法调用函数求值、且 VS 尚未加载符号的场景下，仍可结合 VS 符号路径与模块目录定位局部静态单例和全局变量虚拟地址，联动 `vs_debugger_read_memory_typed` 读取现场状态。
+  - **多实例调试状态摘要 (`vs_list_instances` / `vs_find_instances`)**:
+    - `VisualStudioInstanceDescriptor` 新增 `isDebugging`、`debugMode`（`design` / `run` / `break`）与 `debugTarget`（进程名或 `.dmp` 文件名），随心跳实时更新并支持 `vs_find_instances` 过滤，解决多开 VS 实例时的 `ambiguous_instance` 盲猜问题。
+  - **全线程调用栈精简与空闲系统线程折叠 (`vs_debugger_get_all_threads_call_stacks`)**:
+    - 新增 `compact` 与 `collapseIdleSystemThreads` 参数；开启后自动精简栈帧路径/语言字段，并将非当前焦点、无用户代码帧且无锁竞争/嵌套事件循环的系统等待线程按 `(waitingHeuristic, topFrame)` 折叠为 `collapsedThreadGroups` 摘要，大幅降低上下文 Token 占用。
+  - **Qt 字符串与字节数组裸内存解析 (`vs_debugger_read_memory_typed`)**:
+    - 新增 `QtMemoryParser`，支持 `qstring` / `qbytearray`（自动探测 Qt 5 `QArrayData*` 与 Qt 6 `QArrayDataPointer` 布局）以及显式 `qt5_qstring` / `qt6_qstring` / `qt5_qbytearray` / `qt6_qbytearray` 类型解析。
+- **单元测试与联机验收**:
+  - 新增 `QtMemoryParserTests` 与 `PdbSymbolSearcherTests`，并更新 `McpToolSchemaTests`（工具数校验更新为 63 项）。
+
 ## [0.1.30.0] - 2026-11-23
 
 ### Fixed & Added
