@@ -322,20 +322,26 @@ public sealed class McpToolSchemaTests
     }
 
     [Fact]
-    public void Exactly63ToolsAreRegisteredOnMcpTools()
+    public void Exactly64ToolsAreRegisteredOnMcpTools()
     {
         var toolMethods = typeof(McpTools)
             .GetMethods(BindingFlags.Instance | BindingFlags.Public)
             .Where(m => m.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>() != null)
             .ToList();
 
-        Assert.Equal(63, toolMethods.Count);
+        Assert.Equal(64, toolMethods.Count);
     }
 
     [Theory]
     [InlineData(nameof(McpTools.DebuggerReadMemoryAsync), "displayFormat")]
     [InlineData(nameof(McpTools.DebuggerGetRegistersAsync), "frameIndex")]
     [InlineData(nameof(McpTools.DebuggerResolveSymbolAsync), "vsInstanceId")]
+    [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "patternType")]
+    [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "regionFilter")]
+    [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "maxResults")]
+    [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "timeoutMs")]
+    [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "alignment")]
+    [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "vsInstanceId")]
     public void NewDumpDiagnosticsParametersAreOptional(string methodName, string parameterName)
     {
         var method = typeof(McpTools).GetMethod(methodName, BindingFlags.Instance | BindingFlags.Public);

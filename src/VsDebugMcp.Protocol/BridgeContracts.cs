@@ -252,6 +252,12 @@ public sealed class DebuggerGetInfoResponse
 
     [DataMember(Name = "lastBreakReason", Order = 9, EmitDefaultValue = false)]
     public string? LastBreakReason { get; set; }
+
+    [DataMember(Name = "isDump", Order = 10, EmitDefaultValue = false)]
+    public bool IsDump { get; set; }
+
+    [DataMember(Name = "dumpFilePath", Order = 11, EmitDefaultValue = false)]
+    public string? DumpFilePath { get; set; }
 }
 
 [DataContract]
@@ -1504,6 +1510,27 @@ public sealed class ModuleInfo
 
     [DataMember(Name = "is64Bit", Order = 11)]
     public bool Is64Bit { get; set; }
+
+    [DataMember(Name = "peTimeDateStamp", Order = 12, EmitDefaultValue = false)]
+    public uint? PeTimeDateStamp { get; set; }
+
+    [DataMember(Name = "peTimestampUtc", Order = 13, EmitDefaultValue = false)]
+    public string? PeTimestampUtc { get; set; }
+
+    [DataMember(Name = "pdbGuid", Order = 14, EmitDefaultValue = false)]
+    public string? PdbGuid { get; set; }
+
+    [DataMember(Name = "pdbAge", Order = 15, EmitDefaultValue = false)]
+    public int? PdbAge { get; set; }
+
+    [DataMember(Name = "pdbName", Order = 16, EmitDefaultValue = false)]
+    public string? PdbName { get; set; }
+
+    [DataMember(Name = "symbolStatus", Order = 17, EmitDefaultValue = false)]
+    public string? SymbolStatus { get; set; }
+
+    [DataMember(Name = "symbolStatusDetail", Order = 18, EmitDefaultValue = false)]
+    public string? SymbolStatusDetail { get; set; }
 }
 
 [DataContract]
@@ -2211,6 +2238,9 @@ public sealed class DebuggerReadMemoryResponse
 
     [DataMember(Name = "utf16FormattedText", Order = 15, EmitDefaultValue = false)]
     public string? Utf16FormattedText { get; set; }
+
+    [DataMember(Name = "truncated", Order = 16, EmitDefaultValue = false)]
+    public bool Truncated { get; set; }
 }
 
 [DataContract]
@@ -2934,5 +2964,64 @@ public sealed class DebuggerReadMemoryTypedResponse
     public string ReadSource { get; set; } = string.Empty;
 
     [DataMember(Name = "warnings", Order = 11)]
+    public List<BridgeWarning> Warnings { get; set; } = new();
+}
+
+[DataContract]
+public sealed class MemorySearchMatch
+{
+    [DataMember(Name = "address", Order = 1)]
+    public string Address { get; set; } = string.Empty;
+
+    [DataMember(Name = "module", Order = 2, EmitDefaultValue = false)]
+    public string? Module { get; set; }
+
+    [DataMember(Name = "offsetInModule", Order = 3, EmitDefaultValue = false)]
+    public string? OffsetInModule { get; set; }
+
+    [DataMember(Name = "contextHex", Order = 4, EmitDefaultValue = false)]
+    public string? ContextHex { get; set; }
+
+    [DataMember(Name = "contextText", Order = 5, EmitDefaultValue = false)]
+    public string? ContextText { get; set; }
+}
+
+[DataContract]
+public sealed class DebuggerSearchMemoryResponse
+{
+    [DataMember(Name = "vsInstanceId", Order = 1)]
+    public string VsInstanceId { get; set; } = string.Empty;
+
+    [DataMember(Name = "processId", Order = 2)]
+    public int ProcessId { get; set; }
+
+    [DataMember(Name = "source", Order = 3)]
+    public string Source { get; set; } = string.Empty;
+
+    [DataMember(Name = "patternType", Order = 4)]
+    public string PatternType { get; set; } = string.Empty;
+
+    [DataMember(Name = "pattern", Order = 5)]
+    public string Pattern { get; set; } = string.Empty;
+
+    [DataMember(Name = "scannedRegions", Order = 6)]
+    public int ScannedRegions { get; set; }
+
+    [DataMember(Name = "scannedBytes", Order = 7)]
+    public long ScannedBytes { get; set; }
+
+    [DataMember(Name = "totalMatches", Order = 8)]
+    public int TotalMatches { get; set; }
+
+    [DataMember(Name = "truncated", Order = 9)]
+    public bool Truncated { get; set; }
+
+    [DataMember(Name = "elapsedMs", Order = 10)]
+    public long ElapsedMs { get; set; }
+
+    [DataMember(Name = "matches", Order = 11)]
+    public List<MemorySearchMatch> Matches { get; set; } = new();
+
+    [DataMember(Name = "warnings", Order = 12)]
     public List<BridgeWarning> Warnings { get; set; } = new();
 }

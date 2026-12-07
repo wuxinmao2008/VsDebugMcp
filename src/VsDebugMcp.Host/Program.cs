@@ -37,7 +37,8 @@ var registry = new VisualStudioInstanceRegistry(options, shutdown.Cancel);
 var controlServer = new HostControlServer(options, registry, shutdown.Cancel);
 var bridgeService = new BridgeService(options, registry);
 var diagnosticService = new DiagnosticReportService(bridgeService, registry);
-var tools = new McpTools(bridgeService, diagnosticService);
+var memorySearchService = new MemorySearchService(bridgeService);
+var tools = new McpTools(bridgeService, diagnosticService, memorySearchService);
 
 var builder = WebApplication.CreateBuilder();
 builder.Logging.ClearProviders();
@@ -53,6 +54,7 @@ builder.WebHost.ConfigureKestrel(serverOptions =>
 builder.Services
 	.AddMcpServer()
 	.WithHttpTransport(httpOptions => httpOptions.Stateless = true)
+	.WithRequestFilters(filters => filters.AddCallToolFilter(UnknownParameterValidationFilter.Filter))
 	.WithTools<McpTools>(tools);
 
 var app = builder.Build();

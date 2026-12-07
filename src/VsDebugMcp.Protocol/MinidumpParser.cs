@@ -1784,4 +1784,120 @@ public static class MinidumpParser
 
         return null;
     }
+
+    public static bool TryEnumerateMemoryRegions(string? dumpFilePath, out List<MinidumpMemoryRegion> regions)
+    {
+        regions = new List<MinidumpMemoryRegion>();
+        if (!IsMinidumpFile(dumpFilePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var fs = new FileStream(dumpFilePath!, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var br = new BinaryReader(fs, Encoding.UTF8, leaveOpen: true);
+
+            if (fs.Length < 32 || br.ReadUInt32() != MdmpSignature)
+            {
+                return false;
+            }
+
+            _ = br.ReadUInt32(); // Version
+            var numStreams = br.ReadUInt32();
+            var dirRva = br.ReadUInt32();
+            if (dirRva + numStreams * 12L > fs.Length)
+            {
+                return false;
+            }
+
+            fs.Seek(dirRva, SeekOrigin.Begin);
+            uint mem64Rva = 0, mem64Size = 0;
+            uint mem32Rva = 0, mem32Size = 0;
+
+            for (uint i = 0; i < numStreams; i++)
+            {
+                var streamType = br.ReadUInt32();
+                var dataSize = br.ReadUInt32();
+                var rva = br.ReadUInt32();
+
+                if (streamType == StreamTypeMemory64List && dataSize >= 16)
+                {
+                    mem64Rva = rva;
+                    mem64Size = dataSize;
+                }
+                else if (streamType == StreamTypeMemoryList && dataSize >= 4)
+                {
+                    mem32Rva = rva;
+                    mem32Size = dataSize;
+                }
+            }
+
+            if (mem64Rva > 0 && mem64Rva + 16L <= fs.Length)
+            {
+                fs.Seek(mem64Rva, SeekOrigin.Begin);
+                var numRanges = br.ReadUInt64();
+                var baseRva = br.ReadUInt64();
+                var maxPossible = (ulong)((mem64Size - 16) / 16);
+                var count = Math.Min(numRanges, maxPossible);
+                var currentFileOffset = baseRva;
+
+                for (ulong i = 0; i < count; i++)
+                {
+                    var startVa = br.ReadUInt64();
+                    var dataSize = br.ReadUInt64();
+                    if (dataSize > 0 && currentFileOffset + dataSize <= (ulong)fs.Length)
+                    {
+                        regions.Add(new MinidumpMemoryRegion
+                        {
+                            VirtualAddress = startVa,
+                            Size = dataSize,
+                            FileOffset = (long)currentFileOffset
+                        });
+                    }
+                    currentFileOffset += dataSize;
+                }
+
+                return regions.Count > 0;
+            }
+
+            if (mem32Rva > 0 && mem32Rva + 4L <= fs.Length)
+            {
+                fs.Seek(mem32Rva, SeekOrigin.Begin);
+                var numRanges = br.ReadUInt32();
+                var maxPossible = (mem32Size - 4) / 16;
+                var count = Math.Min(numRanges, maxPossible);
+
+                for (uint i = 0; i < count; i++)
+                {
+                    var startVa = br.ReadUInt64();
+                    var dataSize = br.ReadUInt32();
+                    var rva = br.ReadUInt32();
+                    if (dataSize > 0 && (long)rva + dataSize <= fs.Length)
+                    {
+                        regions.Add(new MinidumpMemoryRegion
+                        {
+                            VirtualAddress = startVa,
+                            Size = dataSize,
+                            FileOffset = rva
+                        });
+                    }
+                }
+
+                return regions.Count > 0;
+            }
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
+}
+
+public sealed class MinidumpMemoryRegion
+{
+    public ulong VirtualAddress { get; set; }
+    public ulong Size { get; set; }
+    public long FileOffset { get; set; }
 }

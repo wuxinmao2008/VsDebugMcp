@@ -95,7 +95,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		var mode = GetModeString(debugger.CurrentMode);
 		var isDebugging = debugger.CurrentMode != dbgDebugMode.dbgDesignMode;
@@ -152,6 +152,8 @@ internal sealed class DebuggerProvider
 			}
 		}
 
+		var dumpPath = isDebugging ? GetActiveDumpFilePath(dte, debugger) : null;
+
 		return new DebuggerGetInfoResponse
 		{
 			VsInstanceId = _vsInstanceId,
@@ -162,7 +164,9 @@ internal sealed class DebuggerProvider
 			CurrentThreadId = threadId,
 			CurrentThreadName = threadName,
 			BreakpointCount = breakpointCount,
-			LastBreakReason = breakReason
+			LastBreakReason = breakReason,
+			IsDump = !string.IsNullOrEmpty(dumpPath),
+			DumpFilePath = string.IsNullOrEmpty(dumpPath) ? null : dumpPath
 		};
 	}
 
@@ -424,7 +428,7 @@ internal sealed class DebuggerProvider
 		}
 
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		var fullPath = request.FilePath.Trim();
 		if (!Path.IsPathRooted(fullPath))
@@ -616,7 +620,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		var result = new List<BreakpointInfo>();
 		var filterPath = request.FilePath?.Trim();
@@ -673,7 +677,7 @@ internal sealed class DebuggerProvider
 		}
 
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		var response = new DebuggerClearBreakpointsResponse
 		{
@@ -808,7 +812,7 @@ internal sealed class DebuggerProvider
 		}
 
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		var response = new DebuggerToggleBreakpointResponse
 		{
@@ -981,7 +985,10 @@ internal sealed class DebuggerProvider
 		var threadName = thread.Name ?? string.Empty;
 		var threadId = thread.ID;
 		var dumpPath = GetActiveDumpFilePath(dte, debugger);
-		var unwoundFrames = TryUnwindCallStackForThread(dte, debugger, dumpPath, threadId, MaxAllowedFrames);
+		var modList = string.IsNullOrEmpty(dumpPath)
+			? (IReadOnlyList<ModuleRange>)Array.Empty<ModuleRange>()
+			: CollectModuleRanges(debugger, dumpPath);
+		var unwoundFrames = TryUnwindCallStackForThread(dte, debugger, dumpPath, threadId, MaxAllowedFrames, modList);
 
 		var totalFrames = 0;
 		int? firstUserFrameIndex = null;
@@ -995,6 +1002,7 @@ internal sealed class DebuggerProvider
 			{
 				totalFrames = stackFrames.Count;
 				var frameIndex = 0;
+				var nativeCursor = 0;
 				foreach (StackFrame frame in stackFrames)
 				{
 					cancellationToken.ThrowIfCancellationRequested();
@@ -1004,9 +1012,14 @@ internal sealed class DebuggerProvider
 					}
 
 					var frameInfo = ReadStackFrame(frame, frameIndex);
-					if (frameIndex < unwoundFrames.Count)
+					var matchedUnwoundIndex = MixedStackAligner.FindMatchingUnwoundIndex(
+						frameInfo,
+						unwoundFrames,
+						modList,
+						nativeCursor);
+					if (matchedUnwoundIndex >= 0)
 					{
-						var uf = unwoundFrames[frameIndex];
+						var uf = unwoundFrames[matchedUnwoundIndex];
 						if (uf.InstructionPointer > 0)
 						{
 							frameInfo.InstructionPointer = $"0x{uf.InstructionPointer:X16}";
@@ -1019,8 +1032,9 @@ internal sealed class DebuggerProvider
 						{
 							frameInfo.ReturnAddress = $"0x{uf.ReturnAddress:X16}";
 						}
+						nativeCursor = matchedUnwoundIndex + 1;
 					}
-					else if (frameIndex == 0)
+					else if (frameIndex == 0 && unwoundFrames.Count == 0 && !MixedStackAligner.IsPseudoOrManagedFrame(frameInfo))
 					{
 						var ip = TryResolveAddressExpression(debugger, "@rip");
 						if (ip == 0) ip = TryResolveAddressExpression(debugger, "rip");
@@ -1188,20 +1202,14 @@ internal sealed class DebuggerProvider
 
 		try
 		{
-			if (targetFrameIndex > 0 && debugger.CurrentThread?.StackFrames != null)
+			if (targetFrameIndex > 0)
 			{
-				originalFrame = debugger.CurrentStackFrame;
-				var currentIndex = 0;
-				foreach (StackFrame frame in debugger.CurrentThread.StackFrames)
+				switchedFrame = TrySwitchToFrame(debugger, targetFrameIndex, out originalFrame, out var frameError);
+				if (frameError != null)
 				{
-					if (currentIndex == targetFrameIndex)
-					{
-						debugger.CurrentStackFrame = frame;
-						switchedFrame = true;
-						break;
-					}
-
-					currentIndex++;
+					throw new DebuggerProviderException(
+						BridgeErrorCodes.DebuggerEvaluationFailed,
+						$"Unable to switch to frame {targetFrameIndex}: {frameError}");
 				}
 			}
 
@@ -1837,29 +1845,47 @@ internal sealed class DebuggerProvider
 
 		try
 		{
-			if (targetFrameIndex > 0 && debugger.CurrentThread?.StackFrames != null)
+			if (targetFrameIndex > 0)
 			{
-				originalFrame = debugger.CurrentStackFrame;
-				var currentIndex = 0;
-				foreach (StackFrame frame in debugger.CurrentThread.StackFrames)
+				switchedFrame = TrySwitchToFrame(debugger, targetFrameIndex, out originalFrame, out var frameError);
+				if (frameError != null)
 				{
-					if (currentIndex == targetFrameIndex)
-					{
-						debugger.CurrentStackFrame = frame;
-						switchedFrame = true;
-						break;
-					}
-
-					currentIndex++;
+					throw new DebuggerProviderException(
+						BridgeErrorCodes.DebuggerEvaluationFailed,
+						$"Unable to switch to frame {targetFrameIndex}: {frameError}");
 				}
 			}
 
 			var results = new List<DebuggerExpressionItemResult>();
+			var warnings = new List<BridgeWarning>();
+			var batchSw = Stopwatch.StartNew();
+			var batchBudgetMs = Math.Max(timeoutMs * 2, 5000);
 			foreach (var exprStr in request.Expressions)
 			{
 				cancellationToken.ThrowIfCancellationRequested();
 				if (string.IsNullOrWhiteSpace(exprStr))
 				{
+					continue;
+				}
+
+				if (results.Count > 0 && batchSw.ElapsedMilliseconds >= batchBudgetMs)
+				{
+					results.Add(new DebuggerExpressionItemResult
+					{
+						Expression = exprStr,
+						Value = "<evaluation_timeout: Batch evaluation time budget exceeded>",
+						Type = "timeout",
+						IsValid = false,
+						Error = "evaluation_timeout: Batch evaluation time budget exceeded."
+					});
+					if (!warnings.Exists(w => w.Code == "evaluation_timeout"))
+					{
+						warnings.Add(new BridgeWarning
+						{
+							Code = "evaluation_timeout",
+							Message = $"Batch expression evaluation stopped after {batchSw.ElapsedMilliseconds} ms to avoid blocking the Visual Studio UI thread."
+						});
+					}
 					continue;
 				}
 
@@ -1908,11 +1934,10 @@ internal sealed class DebuggerProvider
 				}
 			}
 
-			var warnings = new List<BridgeWarning>();
 			foreach (var res in results)
 			{
 				CheckOptimizationWarning(dte, res.Value, res.IsValid, warnings);
-				if (warnings.Count > 0)
+				if (warnings.Exists(w => w.Code is "variable_optimized_in_release" or "dump_evaluation_unavailable"))
 				{
 					break;
 				}
@@ -2122,8 +2147,20 @@ internal sealed class DebuggerProvider
 				$"Unable to resolve memory address from '{request.Address}'. Ensure the variable, register, or address is accessible in the current scope.");
 		}
 
-		var byteCount = Clamp(request.ByteCount, 1, 4096);
+		const int maxMemoryReadBytes = 16384;
+		var truncated = false;
 		var warnings = new List<BridgeWarning>();
+		if (request.ByteCount > maxMemoryReadBytes)
+		{
+			truncated = true;
+			warnings.Add(new BridgeWarning
+			{
+				Code = "memory_read_truncated",
+				Message = $"Requested {request.ByteCount} bytes exceeds maximum single-read limit of {maxMemoryReadBytes}; truncated to {maxMemoryReadBytes} bytes."
+			});
+		}
+
+		var byteCount = Clamp(request.ByteCount, 1, maxMemoryReadBytes);
 		byte[]? buffer = null;
 		int bytesRead = 0;
 		string? readSource = null;
@@ -2307,6 +2344,7 @@ internal sealed class DebuggerProvider
 			PointersFormattedText = pointersFormatted,
 			Utf16Strings = utf16Strings,
 			Utf16FormattedText = utf16Formatted,
+			Truncated = truncated || bytesRead < byteCount,
 			Warnings = warnings
 		};
 	}
@@ -2375,7 +2413,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode == dbgDebugMode.dbgDesignMode)
 		{
@@ -2506,7 +2544,7 @@ internal sealed class DebuggerProvider
 		}
 
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode == dbgDebugMode.dbgDesignMode)
 		{
@@ -2558,7 +2596,7 @@ internal sealed class DebuggerProvider
 		}
 
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode == dbgDebugMode.dbgDesignMode)
 		{
@@ -2931,7 +2969,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		var list = new List<ProcessInfo>();
 		var source = request.OnlyDebugged ? debugger.DebuggedProcesses : debugger.LocalProcesses;
@@ -3604,7 +3642,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode == dbgDebugMode.dbgDesignMode)
 		{
@@ -3735,6 +3773,46 @@ internal sealed class DebuggerProvider
 			.Take(maxCount)
 			.ToList();
 
+		var dumpPath = GetActiveDumpFilePath(dte, debugger);
+		var memoryReader = CreateMemoryReader(dte, debugger, dumpPath);
+		foreach (var m in sorted)
+		{
+			if (!string.IsNullOrEmpty(m.LoadAddress) &&
+			    m.LoadAddress!.StartsWith("0x", StringComparison.OrdinalIgnoreCase) &&
+			    ulong.TryParse(m.LoadAddress.Substring(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var baseAddr) &&
+			    baseAddr > 0 &&
+			    PeExportResolver.TryReadPeDebugInfo(baseAddr, memoryReader, out var peDbg) &&
+			    peDbg != null)
+			{
+				m.PeTimeDateStamp = peDbg.TimeDateStamp;
+				m.PeTimestampUtc = peDbg.TimestampUtc;
+				m.PdbGuid = peDbg.PdbGuid;
+				m.PdbAge = peDbg.PdbAge;
+				m.PdbName = peDbg.PdbName;
+			}
+
+			if (m.SymbolsLoaded)
+			{
+				m.SymbolStatus = "loaded";
+				m.SymbolStatusDetail = string.IsNullOrEmpty(m.SymbolFile) ? "Symbols loaded." : $"Loaded: {m.SymbolFile}";
+			}
+			else if (m.PdbGuid != null)
+			{
+				m.SymbolStatus = "missing_or_mismatched";
+				m.SymbolStatusDetail = $"PDB not loaded (expected '{m.PdbName}', GUID {m.PdbGuid}, Age {m.PdbAge}, PE TimeDateStamp 0x{m.PeTimeDateStamp:X8} [{m.PeTimestampUtc}]).";
+			}
+			else if (m.PeTimeDateStamp.HasValue)
+			{
+				m.SymbolStatus = "no_codeview_pdb";
+				m.SymbolStatusDetail = $"PDB not loaded (PE TimeDateStamp 0x{m.PeTimeDateStamp:X8} [{m.PeTimestampUtc}], no CodeView RSDS directory).";
+			}
+			else
+			{
+				m.SymbolStatus = "not_loaded";
+				m.SymbolStatusDetail = "PDB not loaded.";
+			}
+		}
+
 		if (request.Compact == true)
 		{
 			foreach (var m in sorted)
@@ -3764,7 +3842,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 		return CaptureExecutionResult(debugger, action, GetModeString(debugger.CurrentMode));
 	}
 
@@ -4245,6 +4323,23 @@ internal sealed class DebuggerProvider
 
 		if (isOptimizedOrUnavailable)
 		{
+			var isDump = !string.IsNullOrEmpty(GetActiveDumpFilePath(dte, dte.Debugger));
+			if (isDump)
+			{
+				if (!warnings.Exists(w => w.Code == "dump_evaluation_unavailable"))
+				{
+					string? frameLang = null;
+					try { frameLang = dte.Debugger?.CurrentStackFrame?.Language; } catch { }
+					var langHint = string.IsNullOrEmpty(frameLang) ? string.Empty : $" (current frame language: {frameLang})";
+					warnings.Add(new BridgeWarning
+					{
+						Code = "dump_evaluation_unavailable",
+						Message = $"Evaluation unavailable in dump context{langHint}: '{text}'. Live function evaluation and optimized locals are unavailable in post-mortem dumps; if evaluating a managed symbol from a native frame (or vice versa), switch to a matching frame or inspect memory directly."
+					});
+				}
+				return;
+			}
+
 			var activeConfig = GetActiveSolutionConfigurationName(dte);
 			if (!string.IsNullOrEmpty(activeConfig) &&
 			    activeConfig.IndexOf("Release", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -4258,6 +4353,51 @@ internal sealed class DebuggerProvider
 					});
 				}
 			}
+		}
+	}
+
+	private static bool TrySwitchToFrame(
+		Debugger debugger,
+		int targetFrameIndex,
+		out StackFrame? originalFrame,
+		out string? error)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		originalFrame = null;
+		error = null;
+		if (targetFrameIndex <= 0)
+		{
+			return false;
+		}
+
+		try
+		{
+			var frames = debugger.CurrentThread?.StackFrames;
+			if (frames == null)
+			{
+				error = "Current thread has no stack frames.";
+				return false;
+			}
+
+			originalFrame = debugger.CurrentStackFrame;
+			var currentIndex = 0;
+			foreach (StackFrame frame in frames)
+			{
+				if (currentIndex == targetFrameIndex)
+				{
+					debugger.CurrentStackFrame = frame;
+					return true;
+				}
+				currentIndex++;
+			}
+
+			error = $"Frame index {targetFrameIndex} is out of range (total frames: {currentIndex}).";
+			return false;
+		}
+		catch (Exception ex) when (ex is not OutOfMemoryException)
+		{
+			error = ex.Message;
+			return false;
 		}
 	}
 
@@ -4323,7 +4463,13 @@ internal sealed class DebuggerProvider
 			ulong targetAddr = 0;
 			if (!string.IsNullOrWhiteSpace(request.Address))
 			{
-				targetAddr = TryResolveAddressExpression(debugger, request.Address!.Trim());
+				var rawDisasmTarget = request.Address!.Trim();
+				targetAddr = TryResolveAddressExpression(debugger, rawDisasmTarget);
+				if (targetAddr == 0 &&
+				    PeExportResolver.TryResolveExportAddress(rawDisasmTarget, modules, memoryReader, out var exportAddr, out _))
+				{
+					targetAddr = exportAddr;
+				}
 				if (targetAddr == 0)
 				{
 					throw new DebuggerProviderException(
@@ -4589,7 +4735,7 @@ internal sealed class DebuggerProvider
 			: fullPath;
 
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode == dbgDebugMode.dbgDesignMode)
 		{
@@ -5792,7 +5938,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode != dbgDebugMode.dbgBreakMode)
 		{
@@ -5850,7 +5996,7 @@ internal sealed class DebuggerProvider
 		CancellationToken cancellationToken)
 	{
 		await _package.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-		var debugger = await GetDebuggerAsync(cancellationToken);
+		var (dte, debugger) = await GetDteAndDebuggerAsync(cancellationToken);
 
 		if (debugger.CurrentMode != dbgDebugMode.dbgBreakMode)
 		{
@@ -6417,7 +6563,31 @@ internal sealed class DebuggerProvider
 				"Cannot resolve symbols when debugger is in design mode.");
 		}
 
-		var targetAddr = TryResolveAddressExpression(debugger, request.Address.Trim());
+		var dumpPath = GetActiveDumpFilePath(dte, debugger);
+		var modules = CollectModuleRanges(debugger, dumpPath);
+		var memoryReader = CreateMemoryReader(dte, debugger, dumpPath);
+		var trimmedTarget = request.Address.Trim();
+		if (PeExportResolver.TryResolveExportAddress(trimmedTarget, modules, memoryReader, out var exportAddr, out var exportResolved) &&
+		    exportResolved != null)
+		{
+			return new DebuggerResolveSymbolResponse
+			{
+				VsInstanceId = _vsInstanceId,
+				Address = $"0x{exportAddr:X16}",
+				Module = exportResolved.ModuleName,
+				ModulePath = exportResolved.ModulePath,
+				ModuleBase = exportResolved.ModuleBase > 0 ? $"0x{exportResolved.ModuleBase:X16}" : null,
+				Offset = exportResolved.ModuleBase > 0 ? $"0x{exportResolved.ModuleOffset:X}" : null,
+				NearestExportSymbol = exportResolved.NearestExportSymbol,
+				MangledExportSymbol = exportResolved.MangledExportSymbol,
+				SymbolOffset = exportResolved.SymbolOffset.HasValue ? $"0x{exportResolved.SymbolOffset.Value:X}" : null,
+				FormattedSymbol = exportResolved.FormattedSymbol,
+				Source = exportResolved.Source,
+				Warnings = new List<BridgeWarning>()
+			};
+		}
+
+		var targetAddr = TryResolveAddressExpression(debugger, trimmedTarget);
 		if (targetAddr == 0)
 		{
 			throw new DebuggerProviderException(
@@ -6425,9 +6595,6 @@ internal sealed class DebuggerProvider
 				$"Unable to resolve address from '{request.Address}'.");
 		}
 
-		var dumpPath = GetActiveDumpFilePath(dte, debugger);
-		var modules = CollectModuleRanges(debugger, dumpPath);
-		var memoryReader = CreateMemoryReader(dte, debugger, dumpPath);
 		var resolved = PeExportResolver.ResolveAddress(targetAddr, modules, memoryReader);
 
 		return new DebuggerResolveSymbolResponse

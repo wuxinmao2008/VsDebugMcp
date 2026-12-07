@@ -10,11 +10,16 @@ public sealed class McpTools
 {
     private readonly IBridgeService _bridgeService;
     private readonly IDiagnosticReportService _diagnosticReportService;
+    private readonly MemorySearchService _memorySearchService;
 
-    public McpTools(IBridgeService bridgeService, IDiagnosticReportService? diagnosticReportService = null)
+    public McpTools(
+        IBridgeService bridgeService,
+        IDiagnosticReportService? diagnosticReportService = null,
+        MemorySearchService? memorySearchService = null)
     {
         _bridgeService = bridgeService ?? throw new ArgumentNullException(nameof(bridgeService));
         _diagnosticReportService = diagnosticReportService ?? new DiagnosticReportService(bridgeService, new VisualStudioInstanceRegistry(new VsHostOptions(), () => { }));
+        _memorySearchService = memorySearchService ?? new MemorySearchService(bridgeService);
     }
 
     [McpServerTool(
@@ -738,7 +743,7 @@ public sealed class McpTools
     [Description("Reads raw virtual memory bytes from the active debugged process or post-mortem Minidump (.dmp) at a specified address, register, or pointer expression. Supports displayFormat='hex' (default), 'pointers' (8-byte little-endian QWORDs with module/export annotations), 'utf16' (scan all contiguous UTF-16LE strings), or 'all'.")]
     public Task<DebuggerReadMemoryResponse> DebuggerReadMemoryAsync(
         [Description("Target memory address in hexadecimal (e.g. '0x00007FFE12345678') or pointer expression/variable/register name (e.g. 'pBuffer', '&myStruct', 'rcx').")] string address,
-        [Description("Optional number of bytes to read (1-4096). Defaults to 64.")] int? byteCount = null,
+        [Description("Optional number of bytes to read (1-16384). Defaults to 64.")] int? byteCount = null,
         [Description("Optional display format: 'hex' (default), 'pointers' (8-byte LE pointer table with module+offset/export annotations), 'utf16' (scan all printable UTF-16LE strings), or 'all'.")] string? displayFormat = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
@@ -1147,6 +1152,32 @@ public sealed class McpTools
             moduleFilter,
             symbolKind,
             maxResults,
+            vsInstanceId,
+            cancellationToken));
+
+    [McpServerTool(
+        Name = "vs_debugger_search_memory",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Searches readable virtual memory in the active Minidump (.dmp) or live debugged process directly from the Host process (without blocking the Visual Studio UI thread). Ideal for pointer/reference reverse-lookup (uint64), string/log scanning (utf8/utf16le), or byte pattern matching with '??' wildcards.")]
+    public Task<DebuggerSearchMemoryResponse> DebuggerSearchMemoryAsync(
+        [Description("Search pattern: hex address for uint64/uint32 (e.g. '0x1f9ab534fac'), text for utf8/utf16le, or space-separated hex bytes with optional '??' wildcards for bytes (e.g. '48 8B 05 ?? ?? ?? ??').")] string pattern,
+        [Description("Pattern type: 'auto' (default: 0x... -> uint64, else utf8), 'uint64', 'uint32', 'utf8', 'utf16le', or 'bytes'.")] string? patternType = null,
+        [Description("Optional region filter: 'all' (default), 'modules', 'non_module' (or 'heaps'/'stacks'), '0xSTART-0xEND', or a module name substring.")] string? regionFilter = null,
+        [Description("Optional maximum number of matches to return (1-500). Defaults to 50.")] int? maxResults = null,
+        [Description("Optional search timeout in milliseconds (500-60000). Defaults to 10000.")] int? timeoutMs = null,
+        [Description("Optional byte alignment step (1-64). Defaults to 8 for uint64, 4 for uint32, 2 for utf16le, 1 for utf8/bytes.")] int? alignment = null,
+        [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
+        CancellationToken cancellationToken = default) =>
+        InvokeAsync(() => _memorySearchService.SearchMemoryAsync(
+            pattern,
+            patternType,
+            regionFilter,
+            maxResults,
+            timeoutMs,
+            alignment,
             vsInstanceId,
             cancellationToken));
 

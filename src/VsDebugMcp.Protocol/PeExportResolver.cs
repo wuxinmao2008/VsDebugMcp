@@ -512,4 +512,221 @@ public static class PeExportResolver
         size = BitConverter.ToUInt32(peHeader, entryOffset + 4);
         return true;
     }
+
+    public sealed class PeDebugInfo
+    {
+        public uint TimeDateStamp { get; set; }
+        public string TimestampUtc { get; set; } = string.Empty;
+        public string? PdbGuid { get; set; }
+        public int? PdbAge { get; set; }
+        public string? PdbName { get; set; }
+    }
+
+    public static bool TryReadPeDebugInfo(
+        ulong moduleBase,
+        Func<ulong, int, byte[]?> readMemory,
+        out PeDebugInfo? info)
+    {
+        info = null;
+        if (moduleBase == 0 || readMemory == null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var dosBytes = readMemory(moduleBase, 0x40);
+            if (dosBytes == null || dosBytes.Length < 0x40 || BitConverter.ToUInt16(dosBytes, 0) != 0x5A4D)
+            {
+                return false;
+            }
+
+            int peOffset = BitConverter.ToInt32(dosBytes, 0x3C);
+            if (peOffset <= 0 || peOffset > 0x10000)
+            {
+                return false;
+            }
+
+            var peHeader = readMemory(moduleBase + (ulong)peOffset, 0x118);
+            if (peHeader == null || peHeader.Length < 0x90 || BitConverter.ToUInt32(peHeader, 0) != 0x00004550)
+            {
+                return false;
+            }
+
+            uint timeDateStamp = BitConverter.ToUInt32(peHeader, 8);
+            var tsUtc = DateTimeOffset.FromUnixTimeSeconds(timeDateStamp).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            info = new PeDebugInfo
+            {
+                TimeDateStamp = timeDateStamp,
+                TimestampUtc = tsUtc
+            };
+
+            if (TryReadPeDataDirectory(moduleBase, readMemory, 6, out var dbgRva, out var dbgSize) &&
+                dbgRva != 0 &&
+                dbgSize >= 28 &&
+                dbgSize <= 4096)
+            {
+                var dbgBytes = readMemory(moduleBase + dbgRva, (int)dbgSize);
+                if (dbgBytes != null)
+                {
+                    var count = dbgBytes.Length / 28;
+                    for (var i = 0; i < count; i++)
+                    {
+                        var off = i * 28;
+                        uint dbgType = BitConverter.ToUInt32(dbgBytes, off + 12);
+                        uint dataSize = BitConverter.ToUInt32(dbgBytes, off + 16);
+                        uint dataRva = BitConverter.ToUInt32(dbgBytes, off + 20);
+                        if (dbgType == 2 && dataRva != 0 && dataSize >= 24 && dataSize <= 1024)
+                        {
+                            var cv = readMemory(moduleBase + dataRva, (int)dataSize);
+                            if (cv != null && cv.Length >= 24 && BitConverter.ToUInt32(cv, 0) == 0x53445352) // 'RSDS'
+                            {
+                                var guidBytes = new byte[16];
+                                Buffer.BlockCopy(cv, 4, guidBytes, 0, 16);
+                                info.PdbGuid = new Guid(guidBytes).ToString("D").ToUpperInvariant();
+                                info.PdbAge = BitConverter.ToInt32(cv, 20);
+                                var nameLen = 0;
+                                while (24 + nameLen < cv.Length && cv[24 + nameLen] != 0)
+                                {
+                                    nameLen++;
+                                }
+                                if (nameLen > 0)
+                                {
+                                    info.PdbName = Encoding.UTF8.GetString(cv, 24, nameLen);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return info != null;
+        }
+    }
+
+    public static bool TryResolveExportAddress(
+        string expression,
+        IReadOnlyList<ModuleRange> modules,
+        Func<ulong, int, byte[]?> readMemory,
+        out ulong address,
+        out ResolvedAddressInfo? resolvedInfo)
+    {
+        address = 0;
+        resolvedInfo = null;
+        if (string.IsNullOrWhiteSpace(expression) || modules == null || modules.Count == 0 || readMemory == null)
+        {
+            return false;
+        }
+
+        var trimmed = expression.Trim();
+        var bangIdx = trimmed.IndexOf('!');
+        if (bangIdx <= 0 || bangIdx >= trimmed.Length - 1)
+        {
+            return false;
+        }
+
+        var modPart = trimmed.Substring(0, bangIdx).Trim();
+        var symPart = trimmed.Substring(bangIdx + 1).Trim();
+        if (string.IsNullOrEmpty(modPart) || string.IsNullOrEmpty(symPart))
+        {
+            return false;
+        }
+
+        ModuleRange? targetMod = null;
+        for (var i = 0; i < modules.Count; i++)
+        {
+            var m = modules[i];
+            var baseName = Path.GetFileName(m.Name);
+            var noExt = Path.GetFileNameWithoutExtension(baseName);
+            if (string.Equals(baseName, modPart, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(noExt, modPart, StringComparison.OrdinalIgnoreCase))
+            {
+                targetMod = m;
+                break;
+            }
+        }
+
+        if (targetMod == null || targetMod.BaseAddress == 0)
+        {
+            return false;
+        }
+
+        var meta = GetOrLoadMetadata(targetMod, readMemory);
+        if (meta.Exports.Count == 0)
+        {
+            return false;
+        }
+
+        ExportEntry? bestMatch = null;
+        // Pass 1: exact match on Name or DemangledName
+        for (var i = 0; i < meta.Exports.Count; i++)
+        {
+            var e = meta.Exports[i];
+            if (string.Equals(e.Name, symPart, StringComparison.Ordinal) ||
+                (!string.IsNullOrEmpty(e.DemangledName) && string.Equals(e.DemangledName, symPart, StringComparison.Ordinal)))
+            {
+                bestMatch = e;
+                break;
+            }
+        }
+
+        // Pass 2: case-insensitive match
+        if (!bestMatch.HasValue)
+        {
+            for (var i = 0; i < meta.Exports.Count; i++)
+            {
+                var e = meta.Exports[i];
+                if (string.Equals(e.Name, symPart, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(e.DemangledName) && string.Equals(e.DemangledName, symPart, StringComparison.OrdinalIgnoreCase)))
+                {
+                    bestMatch = e;
+                    break;
+                }
+            }
+        }
+
+        // Pass 3: suffix match (e.g. 'SetCallback' matching 'CClass::SetCallback')
+        if (!bestMatch.HasValue)
+        {
+            var suffix = "::" + symPart;
+            for (var i = 0; i < meta.Exports.Count; i++)
+            {
+                var e = meta.Exports[i];
+                if ((!string.IsNullOrEmpty(e.DemangledName) && e.DemangledName!.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) ||
+                    e.Name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    bestMatch = e;
+                    break;
+                }
+            }
+        }
+
+        if (!bestMatch.HasValue)
+        {
+            return false;
+        }
+
+        var match = bestMatch.Value;
+        address = targetMod.BaseAddress + match.Rva;
+        var modShort = Path.GetFileName(targetMod.Name);
+        var displayName = !string.IsNullOrEmpty(match.DemangledName) ? match.DemangledName! : match.Name;
+        resolvedInfo = new ResolvedAddressInfo
+        {
+            ModuleName = modShort,
+            ModulePath = targetMod.Path,
+            ModuleBase = targetMod.BaseAddress,
+            ModuleOffset = match.Rva,
+            NearestExportSymbol = displayName,
+            MangledExportSymbol = !string.Equals(displayName, match.Name, StringComparison.Ordinal) ? match.Name : null,
+            SymbolOffset = 0,
+            Source = "pe_export_table",
+            FormattedSymbol = $"{modShort}!{displayName}"
+        };
+        return true;
+    }
 }
