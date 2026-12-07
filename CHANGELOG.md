@@ -5,6 +5,37 @@ All notable changes to the "VsDebugMcp" extension will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.32.0] - 2026-12-07
+
+### Fixed (P0)
+- **全局未知参数校验 (`UnknownParameterValidationFilter`)**:
+  - 在 Host 层通过 `CallToolFilter` 对所有 MCP 工具统一校验入参名称；传入未声明参数（如误传 `length` 代替 `byteCount`）时直接返回 `invalid_argument` 并列出合法参数名，彻底杜绝静默忽略并走默认值的问题。
+- **放宽内存读取上限并显式提示截断 (`vs_debugger_read_memory`)**:
+  - 单次读取上限从 `4096` 字节提升至 `16384` 字节（16KB）；新增 `truncated` 字段，超上限或内存页/流边界截断时明确返回 `truncated: true` 及 `memory_read_truncated` / `partial_memory_read` 告警。
+- **非顶层/托管帧求值稳定性与 Dump 误导提示修复 (`vs_debugger_evaluate_expr` / `vs_debugger_evaluate_expressions`)**:
+  - 安全封装跨帧切换 (`TrySwitchToFrame`) 并为批量求值增加 UI 线程时间预算保护（`evaluation_timeout`），避免切帧 COM 异常或长耗时求值导致 `bridge_unavailable`。
+  - 检测到 Dump 调试会话时屏蔽“切换 Debug 配置并重新编译”的本机源码提示，改为返回带当前栈帧语言上下文的 `dump_evaluation_unavailable` 告警。
+- **混合模式调用栈 IP/SP 对齐修复 (`MixedStackAligner`)**:
+  - 修复 `vs_debugger_get_call_stack` 直接用 DTE 混合栈下标索引原生 `StackWalk64` 栈帧导致的错位问题；正确跳过托管帧（含中文/无符号 GAC 程序集 `language: "未知"`）、`[Inline Frame]`/`[内联框架]` 及 `[托管到本机的转换]`/`[本机到托管的转换]` 伪帧，并拒绝将无效低地址或未映射地址（如 `0x113`、堆/JIT 地址）绑定到具名模块帧。
+
+### Added & Enhanced (P1 & P2)
+- **Host 侧高速内存搜索 (`vs_debugger_search_memory`, 工具 #64)**:
+  - 新增 `MemorySearchService` 与 `MinidumpParser.TryEnumerateMemoryRegions`，由 Host 进程直接流式扫描 `.dmp`（`Memory64ListStream`/`MemoryListStream`）或只读扫描活进程内存（`VirtualQueryEx` + `ReadProcessMemory`），全程不阻塞 VS UI 线程。
+  - 支持 `auto`/`uint64`/`uint32`/`utf8`/`utf16le`/`bytes`（含 `??` 通配符）模式与 `all`/`modules`/`non_module`/`heaps`/`0xSTART-0xEND`/模块名过滤。
+- **无 PDB 时 PE 导出表正向解析 & 模块 PE/PDB 符号诊断**:
+  - `PeExportResolver` 新增 `TryResolveExportAddress` 与 `TryReadPeDebugInfo`；`vs_debugger_resolve_symbol` 与 `vs_debugger_get_disassembly` 在无 PDB 时自动回退解析 `module!ExportName`。
+  - `vs_debugger_get_modules` 新增返回 PE `peTimeDateStamp`、`peTimestampUtc`、CodeView `RSDS` `pdbGuid`/`pdbAge`/`pdbName`、`symbolStatus` 与 `symbolStatusDetail`。
+- **并发 `threadId` 串行化无状态读取**:
+  - 在 `DebuggerProvider` 中引入 `_threadContextLock` 对切线程/切帧类查询（`evaluate_expr`/`evaluate_expressions`/`get_locals`/`get_disassembly`/`get_registers`/`read_memory_typed`）互斥串行化，防止并行调用互相切乱活动线程。
+- **Host 侧 ClrMD 托管诊断工具集（工具 #65-#68）**:
+  - 在 `VsDebugMcp.Host` 集成 `Microsoft.Diagnostics.Runtime`（不增加 VSIX 体积与 VS 进程内依赖），新增 `vs_clr_dump_exceptions`、`vs_clr_dump_object`、`vs_clr_dump_heap_stats`、`vs_clr_gchandles` 四个 SOS 风格托管诊断工具。
+- **非异常 / UI 弹窗 / Hang Dump 摘要兜底 (`vs_debugger_get_crash_summary`)**:
+  - 缺少原生 `ExceptionStream` 时不再返回 `diagnostics_unavailable`，自动切换 `summaryKind: "hang_or_manual_dump"`，扫描阻塞在 `MessageBox`/`DialogBox`/锁等待的线程、汇总用户模块符号加载率，并通过 Host 侧 ClrMD 自动附带托管 `Exception` 摘要。
+- **类型化字符串读取增强 (`vs_debugger_read_memory_typed`)**:
+  - 新增 `DotNetMemoryParser`，支持 `dotnet_string`（`clr_string`，解析 x64/x86 `.NET System.String` 对象）及 `cstring` / `wstring` 别名。
+- **单元测试与验收报告**:
+  - 新增 `UnknownParameterValidationFilterTests`、`MixedStackAlignerTests`、`MemorySearchServiceTests`、`PeExportResolverTests`、`DotNetMemoryParserTests`、`ClrDiagnosticsServiceTests`，`McpToolSchemaTests` 工具数更新为 68 项；落盘实机验收报告 `docs/phase9-mixed-mode-dump-clrmd-acceptance-report.md`。
+
 ## [0.1.31.0] - 2026-11-28
 
 ### Added & Enhanced

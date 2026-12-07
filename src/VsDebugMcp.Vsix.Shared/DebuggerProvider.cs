@@ -1882,7 +1882,7 @@ internal sealed class DebuggerProvider
 
 			var results = new List<DebuggerExpressionItemResult>();
 			var warnings = new List<BridgeWarning>();
-			var batchSw = Stopwatch.StartNew();
+			var batchSw = System.Diagnostics.Stopwatch.StartNew();
 			var batchBudgetMs = Math.Max(timeoutMs * 2, 5000);
 			foreach (var exprStr in request.Expressions)
 			{

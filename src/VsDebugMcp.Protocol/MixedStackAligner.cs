@@ -37,6 +37,16 @@ public static class MixedStackAligner
             return true;
         }
 
+        // Managed GAC / .NET assemblies often report localized "未知" / "Unknown" when PDBs are absent
+        var mod = frame.Module ?? string.Empty;
+        if (mod.IndexOf("\\GAC_MSIL\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            mod.IndexOf("\\GAC_64\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            mod.IndexOf("\\GAC_32\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+            mod.IndexOf("\\Microsoft.Net\\assembly\\", StringComparison.OrdinalIgnoreCase) >= 0)
+        {
+            return true;
+        }
+
         return false;
     }
 
@@ -52,23 +62,33 @@ public static class MixedStackAligner
         }
 
         var frameModule = NormalizeModuleName(frame.Module);
+        var hasModuleTable = modules != null && modules.Count > 0;
         var limit = Math.Min(unwoundFrames.Count, startIndex + 4);
         for (var i = startIndex; i < limit; i++)
         {
             var uf = unwoundFrames[i];
-            if (uf.InstructionPointer == 0)
+            if (uf.InstructionPointer < 0x10000)
             {
                 continue;
             }
 
             if (string.IsNullOrEmpty(frameModule))
             {
+                if (hasModuleTable && string.IsNullOrEmpty(FindModuleNameForAddress(modules, uf.InstructionPointer)))
+                {
+                    continue;
+                }
                 return i == startIndex ? i : -1;
             }
 
             var unwoundModule = FindModuleNameForAddress(modules, uf.InstructionPointer);
             if (string.IsNullOrEmpty(unwoundModule))
             {
+                // Never assign an unmapped/heap/JIT address (e.g. 0x113 or 0x1F9...) to a named module frame
+                if (hasModuleTable)
+                {
+                    continue;
+                }
                 return i == startIndex ? i : -1;
             }
 

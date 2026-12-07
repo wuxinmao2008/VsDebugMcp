@@ -68,4 +68,35 @@ public sealed class MixedStackAlignerTests
         var f = new StackFrameInfo { FunctionName = "UnknownFunc", Module = "ntdll.dll" };
         Assert.Equal(-1, MixedStackAligner.FindMatchingUnwoundIndex(f, unwound, modules, 0));
     }
+
+    [Fact]
+    public void FindMatchingUnwoundIndex_RejectsGacManagedFramesAndUnmappedBogusIps()
+    {
+        var modules = new List<ModuleRange>
+        {
+            new() { Name = "user32.dll", BaseAddress = 0x7FFB1A8A0000, EndAddress = 0x7FFB1AA00000 },
+        };
+        var unwound = new List<UnwoundFrameInfo>
+        {
+            new() { FrameIndex = 0, InstructionPointer = 0x000001F9945C91E0, StackPointer = 0x1000 },
+            new() { FrameIndex = 1, InstructionPointer = 0x0000000000000113, StackPointer = 0x1008 },
+        };
+
+        var gacFrame = new StackFrameInfo
+        {
+            FunctionName = "System.Windows.MessageBox.ShowCore",
+            Language = "未知",
+            Module = @"C:\Windows\Microsoft.Net\assembly\GAC_MSIL\PresentationFramework\v4.0_4.0.0.0__31bf3856ad364e35\PresentationFramework.dll"
+        };
+        Assert.True(MixedStackAligner.IsPseudoOrManagedFrame(gacFrame));
+        Assert.Equal(-1, MixedStackAligner.FindMatchingUnwoundIndex(gacFrame, unwound, modules, 0));
+
+        var appManagedFrame = new StackFrameInfo
+        {
+            FunctionName = "ColoursPrinting.App.Main",
+            Language = "未知",
+            Module = @"D:\app\ColoursPrinting.exe"
+        };
+        Assert.Equal(-1, MixedStackAligner.FindMatchingUnwoundIndex(appManagedFrame, unwound, modules, 0));
+    }
 }
