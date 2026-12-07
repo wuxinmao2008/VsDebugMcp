@@ -11,15 +11,18 @@ public sealed class McpTools
     private readonly IBridgeService _bridgeService;
     private readonly IDiagnosticReportService _diagnosticReportService;
     private readonly MemorySearchService _memorySearchService;
+    private readonly ClrDiagnosticsService _clrDiagnosticsService;
 
     public McpTools(
         IBridgeService bridgeService,
         IDiagnosticReportService? diagnosticReportService = null,
-        MemorySearchService? memorySearchService = null)
+        MemorySearchService? memorySearchService = null,
+        ClrDiagnosticsService? clrDiagnosticsService = null)
     {
         _bridgeService = bridgeService ?? throw new ArgumentNullException(nameof(bridgeService));
         _diagnosticReportService = diagnosticReportService ?? new DiagnosticReportService(bridgeService, new VisualStudioInstanceRegistry(new VsHostOptions(), () => { }));
         _memorySearchService = memorySearchService ?? new MemorySearchService(bridgeService);
+        _clrDiagnosticsService = clrDiagnosticsService ?? new ClrDiagnosticsService(bridgeService);
     }
 
     [McpServerTool(
@@ -993,15 +996,20 @@ public sealed class McpTools
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Provides a one-shot crash analysis summary (comparable to WinDbg !analyze -v) for an active or specified Minidump (.dmp) file, including ExceptionCode, FaultingAddress, access violation operation, faulting thread, faulting instruction disassembly, and register snapshot.")]
+    [Description("Provides a one-shot crash or hang analysis summary (comparable to WinDbg !analyze -v) for an active or specified Minidump (.dmp) file. Includes ExceptionCode/FaultingAddress/disassembly for native crashes, UI popup/lock-wait thread analysis for manual/hang dumps without an ExceptionStream, user module symbol load rate, and managed Exception summaries via ClrMD when CLR is loaded.")]
     public Task<DebuggerGetCrashSummaryResponse> DebuggerGetCrashSummaryAsync(
         [Description("Optional absolute path to the .dmp crash dump file. If omitted, uses the currently active dump session in Visual Studio.")] string? dumpPath = null,
         [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
         CancellationToken cancellationToken = default) =>
-        InvokeAsync(() => _bridgeService.DebuggerGetCrashSummaryAsync(
-            dumpPath,
-            vsInstanceId,
-            cancellationToken));
+        InvokeAsync(async () =>
+        {
+            var response = await _bridgeService.DebuggerGetCrashSummaryAsync(
+                dumpPath,
+                vsInstanceId,
+                cancellationToken).ConfigureAwait(false);
+            _clrDiagnosticsService.TryEnrichCrashSummaryWithManagedExceptions(response, cancellationToken);
+            return response;
+        });
 
     [McpServerTool(
         Name = "vs_debugger_open_dump",
@@ -1099,10 +1107,10 @@ public sealed class McpTools
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Reads and formats process or dump memory as typed primitives, strings, Qt strings (QString/QByteArray), or pointer chains while paused in break mode. Supports 'ascii_string' (da), 'unicode_string' (du / UTF-16), 'utf8_string', 'qstring' (auto-detects Qt 5/Qt 6), 'qt5_qstring', 'qt6_qstring', 'qbytearray', 'qt5_qbytearray', 'qt6_qbytearray', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers' (dps), and pointer chains (e.g. '0x7ffa1234->+0x18->+0x8' or 'PrintConfigDll!g_ptr->+0x20').")]
+    [Description("Reads and formats process or dump memory as typed primitives, strings, .NET System.String, Qt strings (QString/QByteArray), or pointer chains while paused in break mode. Supports 'cstring' / 'utf8_string', 'wstring' / 'unicode_string' (du / UTF-16LE), 'ascii_string' (da), 'dotnet_string' ('clr_string'), 'qstring' (auto-detects Qt 5/Qt 6), 'qt5_qstring', 'qt6_qstring', 'qbytearray', 'qt5_qbytearray', 'qt6_qbytearray', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers' (dps), and pointer chains (e.g. '0x7ffa1234->+0x18->+0x8' or 'PrintConfigDll!g_ptr->+0x20').")]
     public Task<DebuggerReadMemoryTypedResponse> DebuggerReadMemoryTypedAsync(
         [Description("Target memory address expression, register, or pointer chain (e.g. '0x7FFA1234', 'PrintConfigDll!g_ptr->+0x18', 'rsp'). Supports WinDbg syntax like 'Module!Func+offset' and 'Module+offset'.")] string address,
-        [Description("Requested data type: 'ascii_string' (da), 'unicode_string' (du), 'utf8_string', 'qstring', 'qt5_qstring', 'qt6_qstring', 'qbytearray', 'qt5_qbytearray', 'qt6_qbytearray', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers', or 'pointer_chain'. Defaults to 'ascii_string'.")] string? type = null,
+        [Description("Requested data type: 'cstring', 'wstring', 'dotnet_string' ('clr_string'), 'ascii_string' (da), 'unicode_string' (du), 'utf8_string', 'qstring', 'qt5_qstring', 'qt6_qstring', 'qbytearray', 'qt5_qbytearray', 'qt6_qbytearray', 'dword', 'qword', 'int32', 'int64', 'float', 'double', 'pointers', or 'pointer_chain'. Defaults to 'ascii_string'.")] string? type = null,
         [Description("Optional maximum length or element count. For strings, max characters (default 256). For pointers, number of pointers (default 16).")] int? length = null,
         [Description("Optional pointer word size in bytes (4 or 8, defaults to 8 on 64-bit).")] int? pointerSize = null,
         [Description("Optional thread ID for evaluating address context. Defaults to current active thread.")] int? threadId = null,
@@ -1178,6 +1186,76 @@ public sealed class McpTools
             maxResults,
             timeoutMs,
             alignment,
+            vsInstanceId,
+            cancellationToken));
+
+    [McpServerTool(
+        Name = "vs_clr_dump_exceptions",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Inspects the .NET CLR runtime in the active Minidump (.dmp) or live process via Host-side ClrMD to list active thread exceptions and managed Exception objects on the GC heap (type, message, HResult, stack trace).")]
+    public Task<ClrDumpExceptionsResponse> ClrDumpExceptionsAsync(
+        [Description("Optional maximum number of managed exceptions to return (1-200). Defaults to 20.")] int? maxResults = null,
+        [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
+        CancellationToken cancellationToken = default) =>
+        InvokeAsync(() => _clrDiagnosticsService.DumpExceptionsAsync(
+            maxResults,
+            vsInstanceId,
+            cancellationToken));
+
+    [McpServerTool(
+        Name = "vs_clr_dump_object",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Inspects a managed .NET object on the CLR GC heap at the specified hexadecimal address via Host-side ClrMD (comparable to SOS !do), returning type name, MethodTable, size, string/array info, and instance fields.")]
+    public Task<ClrDumpObjectResponse> ClrDumpObjectAsync(
+        [Description("Hexadecimal address of the managed object (e.g. '0x000001f9ab534fac').")] string address,
+        [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
+        CancellationToken cancellationToken = default) =>
+        InvokeAsync(() => _clrDiagnosticsService.DumpObjectAsync(
+            address,
+            vsInstanceId,
+            cancellationToken));
+
+    [McpServerTool(
+        Name = "vs_clr_dump_heap_stats",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Aggregates .NET GC heap statistics by type (comparable to SOS !dumpheap -stat) via Host-side ClrMD, sorted by total bytes descending.")]
+    public Task<ClrDumpHeapStatsResponse> ClrDumpHeapStatsAsync(
+        [Description("Optional case-insensitive type name substring filter (e.g. 'Exception' or 'MissionPage').")] string? typeFilter = null,
+        [Description("Optional number of top types to return (1-200). Defaults to 30.")] int? topN = null,
+        [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
+        CancellationToken cancellationToken = default) =>
+        InvokeAsync(() => _clrDiagnosticsService.DumpHeapStatsAsync(
+            typeFilter,
+            topN,
+            vsInstanceId,
+            cancellationToken));
+
+    [McpServerTool(
+        Name = "vs_clr_gchandles",
+        ReadOnly = true,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Enumerates CLR GC handles (Strong, Pinned, WeakShort, WeakLong, AsyncPinned, etc.) via Host-side ClrMD (comparable to SOS !gchandles). Useful for diagnosing P/Invoke callback delegate pinning and handle leaks.")]
+    public Task<ClrGcHandlesResponse> ClrGcHandlesAsync(
+        [Description("Optional GC handle kind filter (e.g. 'Strong', 'Pinned', 'WeakShort', 'WeakLong', 'AsyncPinned').")] string? handleKind = null,
+        [Description("Optional case-insensitive target object type name substring filter.")] string? typeFilter = null,
+        [Description("Optional maximum number of handles to return (1-500). Defaults to 100.")] int? maxResults = null,
+        [Description("Optional target Visual Studio instance ID. It may be omitted when exactly one instance is registered.")] string? vsInstanceId = null,
+        CancellationToken cancellationToken = default) =>
+        InvokeAsync(() => _clrDiagnosticsService.DumpGcHandlesAsync(
+            handleKind,
+            typeFilter,
+            maxResults,
             vsInstanceId,
             cancellationToken));
 

@@ -61,7 +61,21 @@ internal sealed class DebuggerProvider
 	private readonly string _vsInstanceId;
 	private readonly OutputWindowProvider? _outputWindowProvider;
 	private readonly SemaphoreSlim _executionLock = new(1, 1);
+	private readonly SemaphoreSlim _threadContextLock = new(1, 1);
 	private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _sessionBreakpointIds = new(StringComparer.OrdinalIgnoreCase);
+
+	private async Task<T> RunWithThreadContextLockAsync<T>(Func<Task<T>> action, CancellationToken cancellationToken)
+	{
+		await _threadContextLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+		try
+		{
+			return await action().ConfigureAwait(false);
+		}
+		finally
+		{
+			_threadContextLock.Release();
+		}
+	}
 
 	public bool SuppressCrtDialogOnStart { get; set; } = ReadBoolEnv("VSDEBUGMCP_SUPPRESS_CRT_DIALOG_ON_START", true);
 	public bool SuppressCrtDialogOnAttach { get; set; } = ReadBoolEnv("VSDEBUGMCP_SUPPRESS_CRT_DIALOG_ON_ATTACH", false);
@@ -1162,7 +1176,12 @@ internal sealed class DebuggerProvider
 		};
 	}
 
-	public async Task<DebuggerEvaluateExprResponse> EvaluateExprAsync(
+	public Task<DebuggerEvaluateExprResponse> EvaluateExprAsync(
+		DebuggerEvaluateExprRequest request,
+		CancellationToken cancellationToken) =>
+		RunWithThreadContextLockAsync(() => EvaluateExprCoreAsync(request, cancellationToken), cancellationToken);
+
+	private async Task<DebuggerEvaluateExprResponse> EvaluateExprCoreAsync(
 		DebuggerEvaluateExprRequest request,
 		CancellationToken cancellationToken)
 	{
@@ -1805,7 +1824,12 @@ internal sealed class DebuggerProvider
 		}
 	}
 
-	public async Task<DebuggerEvaluateExpressionsResponse> EvaluateExpressionsAsync(
+	public Task<DebuggerEvaluateExpressionsResponse> EvaluateExpressionsAsync(
+		DebuggerEvaluateExpressionsRequest request,
+		CancellationToken cancellationToken) =>
+		RunWithThreadContextLockAsync(() => EvaluateExpressionsCoreAsync(request, cancellationToken), cancellationToken);
+
+	private async Task<DebuggerEvaluateExpressionsResponse> EvaluateExpressionsCoreAsync(
 		DebuggerEvaluateExpressionsRequest request,
 		CancellationToken cancellationToken)
 	{
@@ -1977,7 +2001,12 @@ internal sealed class DebuggerProvider
 		}
 	}
 
-	public async Task<DebuggerGetLocalsResponse> GetLocalsAsync(
+	public Task<DebuggerGetLocalsResponse> GetLocalsAsync(
+		DebuggerGetLocalsRequest request,
+		CancellationToken cancellationToken) =>
+		RunWithThreadContextLockAsync(() => GetLocalsCoreAsync(request, cancellationToken), cancellationToken);
+
+	private async Task<DebuggerGetLocalsResponse> GetLocalsCoreAsync(
 		DebuggerGetLocalsRequest request,
 		CancellationToken cancellationToken)
 	{
@@ -4401,7 +4430,12 @@ internal sealed class DebuggerProvider
 		}
 	}
 
-	public async Task<DebuggerGetDisassemblyResponse> GetDisassemblyAsync(
+	public Task<DebuggerGetDisassemblyResponse> GetDisassemblyAsync(
+		DebuggerGetDisassemblyRequest request,
+		CancellationToken cancellationToken) =>
+		RunWithThreadContextLockAsync(() => GetDisassemblyCoreAsync(request, cancellationToken), cancellationToken);
+
+	private async Task<DebuggerGetDisassemblyResponse> GetDisassemblyCoreAsync(
 		DebuggerGetDisassemblyRequest request,
 		CancellationToken cancellationToken)
 	{
@@ -5460,7 +5494,12 @@ internal sealed class DebuggerProvider
 		return new List<DisassemblyInstruction>();
 	}
 
-	public async Task<DebuggerGetRegistersResponse> GetRegistersAsync(
+	public Task<DebuggerGetRegistersResponse> GetRegistersAsync(
+		DebuggerGetRegistersRequest request,
+		CancellationToken cancellationToken) =>
+		RunWithThreadContextLockAsync(() => GetRegistersCoreAsync(request, cancellationToken), cancellationToken);
+
+	private async Task<DebuggerGetRegistersResponse> GetRegistersCoreAsync(
 		DebuggerGetRegistersRequest request,
 		CancellationToken cancellationToken)
 	{
@@ -5609,11 +5648,51 @@ internal sealed class DebuggerProvider
 				"No crash dump file is currently open or specified.");
 		}
 
+		var symbolSummary = CollectUserModuleSymbolSummary(debugger);
 		if (!MinidumpParser.TryReadCrashSummary(dumpPath, out var summary) || summary == null)
 		{
-			throw new DebuggerProviderException(
-				BridgeErrorCodes.DiagnosticsUnavailable,
-				$"Unable to extract crash summary from '{dumpPath}'. Ensure it is a valid Minidump with an exception stream.");
+			var blockingThreads = CollectBlockingOrUiThreads(debugger);
+			var sb = new StringBuilder();
+			sb.AppendLine($"Dump Summary (No Native ExceptionStream): {Path.GetFileName(dumpPath)}");
+			sb.AppendLine("Kind: hang_or_manual_dump (manual dump, UI dialog/popup, or hang without native exception record)");
+			if (blockingThreads.Count > 0)
+			{
+				sb.AppendLine($"UI/Blocking Threads Detected ({blockingThreads.Count}):");
+				foreach (var bt in blockingThreads)
+				{
+					sb.AppendLine($"  - TID {bt.ThreadId} ({bt.ThreadName ?? "unnamed"}) [{bt.Category}]: {bt.MatchedFrame}");
+				}
+			}
+			else
+			{
+				sb.AppendLine("UI/Blocking Threads Detected: 0");
+			}
+
+			if (symbolSummary != null)
+			{
+				sb.AppendLine($"User Module Symbols: {symbolSummary.LoadedUserModules}/{symbolSummary.TotalUserModules} loaded ({symbolSummary.MissingOrMismatchedUserModules} missing/mismatched)");
+			}
+
+			return new DebuggerGetCrashSummaryResponse
+			{
+				VsInstanceId = _vsInstanceId,
+				DumpPath = dumpPath!,
+				ProcessName = Path.GetFileName(dumpPath),
+				HasException = false,
+				SummaryKind = "hang_or_manual_dump",
+				FormattedSummary = sb.ToString().TrimEnd(),
+				UiOrBlockingThreads = blockingThreads,
+				SymbolLoadSummary = symbolSummary,
+				Registers = new Dictionary<string, string>(),
+				Warnings = new List<BridgeWarning>
+				{
+					new()
+					{
+						Code = "no_native_exception_stream",
+						Message = "Minidump does not contain a native ExceptionStream; generated hang/UI-popup/manual-dump summary instead."
+					}
+				}
+			};
 		}
 
 		string? faultingModule = null;
@@ -5641,6 +5720,8 @@ internal sealed class DebuggerProvider
 			VsInstanceId = _vsInstanceId,
 			DumpPath = dumpPath!,
 			ProcessName = Path.GetFileName(dumpPath),
+			HasException = true,
+			SummaryKind = "native_exception",
 			FaultingThreadId = summary.ThreadId,
 			ExceptionCodeHex = summary.ExceptionCodeHex,
 			ExceptionName = summary.ExceptionName,
@@ -5652,8 +5733,150 @@ internal sealed class DebuggerProvider
 			FormattedSummary = summary.FormattedSummary,
 			FaultingInstructionDisassembly = summary.FaultingInstructionDisassembly,
 			Registers = summary.Registers,
+			SymbolLoadSummary = symbolSummary,
 			Warnings = new List<BridgeWarning>()
 		};
+	}
+
+	private static ModuleSymbolLoadSummary? CollectUserModuleSymbolSummary(Debugger debugger)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		if (debugger.CurrentProcess is not Process3 proc3 || proc3.Modules == null)
+		{
+			return null;
+		}
+
+		var total = 0;
+		var loaded = 0;
+		var missing = new List<string>();
+		foreach (EnvDTE90.Module mod in proc3.Modules)
+		{
+			try
+			{
+				string? path = null;
+				try { path = mod.Path; } catch { }
+				var userCode = false;
+				try { userCode = mod.UserCode; } catch { }
+				if (!userCode && IsSystemModulePath(path))
+				{
+					continue;
+				}
+
+				total++;
+				string? symFile = null;
+				try { symFile = mod.SymbolFile; } catch { }
+				if (!string.IsNullOrWhiteSpace(symFile))
+				{
+					loaded++;
+				}
+				else if (missing.Count < 30)
+				{
+					missing.Add(mod.Name ?? Path.GetFileName(path ?? "unknown"));
+				}
+			}
+			catch { }
+		}
+
+		return new ModuleSymbolLoadSummary
+		{
+			TotalUserModules = total,
+			LoadedUserModules = loaded,
+			MissingOrMismatchedUserModules = total - loaded,
+			MissingModules = missing.Count > 0 ? missing : null
+		};
+	}
+
+	private static List<BlockingThreadSummary> CollectBlockingOrUiThreads(Debugger debugger)
+	{
+		ThreadHelper.ThrowIfNotOnUIThread();
+		var results = new List<BlockingThreadSummary>();
+		if (debugger.CurrentProgram?.Threads == null)
+		{
+			return results;
+		}
+
+		foreach (EnvDTE.Thread thread in debugger.CurrentProgram.Threads)
+		{
+			try
+			{
+				var frames = thread.StackFrames;
+				if (frames == null)
+				{
+					continue;
+				}
+
+				var topFrames = new List<string>();
+				string? category = null;
+				string? matchedFrame = null;
+				var idx = 0;
+				foreach (StackFrame sf in frames)
+				{
+					if (idx >= 25)
+					{
+						break;
+					}
+
+					var fn = string.Empty;
+					var mod = string.Empty;
+					try { fn = sf.FunctionName ?? string.Empty; } catch { }
+					try { mod = sf.Module ?? string.Empty; } catch { }
+					var summary = string.IsNullOrEmpty(mod) ? fn : $"{Path.GetFileName(mod)}!{fn}";
+					if (idx < 6)
+					{
+						topFrames.Add(summary);
+					}
+
+					if (category == null)
+					{
+						if (fn.IndexOf("MessageBox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						    fn.IndexOf("DialogBox", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						    fn.IndexOf("TaskDialog", StringComparison.OrdinalIgnoreCase) >= 0)
+						{
+							category = "ui_dialog_popup";
+							matchedFrame = summary;
+						}
+						else if (fn.IndexOf("EnterCriticalSection", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						         fn.IndexOf("RtlEnterCriticalSection", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						         fn.IndexOf("AcquireSRWLock", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						         fn.IndexOf("Monitor.Wait", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						         fn.IndexOf("Monitor.Enter", StringComparison.OrdinalIgnoreCase) >= 0)
+						{
+							category = "lock_wait";
+							matchedFrame = summary;
+						}
+						else if (fn.IndexOf("WaitForSingleObject", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						         fn.IndexOf("WaitForMultipleObjects", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						         fn.IndexOf("NtWaitForSingleObject", StringComparison.OrdinalIgnoreCase) >= 0 ||
+						         fn.IndexOf("NtWaitForMultipleObjects", StringComparison.OrdinalIgnoreCase) >= 0)
+						{
+							category = "sync_wait";
+							matchedFrame = summary;
+						}
+					}
+
+					idx++;
+				}
+
+				if (category != null)
+				{
+					results.Add(new BlockingThreadSummary
+					{
+						ThreadId = thread.ID,
+						ThreadName = string.IsNullOrWhiteSpace(thread.Name) ? null : thread.Name,
+						Category = category,
+						MatchedFrame = matchedFrame ?? string.Empty,
+						TopFrames = topFrames
+					});
+					if (results.Count >= 16)
+					{
+						break;
+					}
+				}
+			}
+			catch { }
+		}
+
+		return results;
 	}
 
 	public async Task<DebuggerOpenDumpResponse> OpenDumpAsync(
@@ -6211,7 +6434,12 @@ internal sealed class DebuggerProvider
 		};
 	}
 
-	public async Task<DebuggerReadMemoryTypedResponse> ReadMemoryTypedAsync(
+	public Task<DebuggerReadMemoryTypedResponse> ReadMemoryTypedAsync(
+		DebuggerReadMemoryTypedRequest request,
+		CancellationToken cancellationToken) =>
+		RunWithThreadContextLockAsync(() => ReadMemoryTypedCoreAsync(request, cancellationToken), cancellationToken);
+
+	private async Task<DebuggerReadMemoryTypedResponse> ReadMemoryTypedCoreAsync(
 		DebuggerReadMemoryTypedRequest request,
 		CancellationToken cancellationToken)
 	{
@@ -6325,7 +6553,34 @@ internal sealed class DebuggerProvider
 			}
 
 			// Format by requested type
-			if (QtMemoryParser.IsQtStringType(requestedType))
+			if (DotNetMemoryParser.IsDotNetStringType(requestedType))
+			{
+				var maxChars = Clamp(request.Length ?? 256, 1, 4096);
+				var netResult = DotNetMemoryParser.TryReadDotNetString(
+					resolvedAddr,
+					ptrSize,
+					maxChars,
+					(addr, len) => ReadRawMemoryBytesInternal(dte, debugger, addr, len, out readSource));
+				if (!netResult.Success)
+				{
+					throw new DebuggerProviderException(
+						BridgeErrorCodes.MemoryReadFailed,
+						netResult.Error ?? $"Failed to parse .NET String at 0x{resolvedAddr:X16}.");
+				}
+
+				bytesRead = netResult.BytesRead;
+				stringVal = netResult.Value;
+				numericVal = $"length={netResult.Length}, layout=dotnet_string_x{(ptrSize == 4 ? 86 : 64)}";
+				if (netResult.Truncated)
+				{
+					warnings.Add(new BridgeWarning
+					{
+						Code = "string_truncated",
+						Message = $".NET String has {netResult.Length} characters; truncated to {maxChars} characters."
+					});
+				}
+			}
+			else if (QtMemoryParser.IsQtStringType(requestedType))
 			{
 				var maxChars = Clamp(request.Length ?? 256, 1, 4096);
 				var qtResult = QtMemoryParser.TryReadQtStringOrByteArray(
@@ -6394,7 +6649,7 @@ internal sealed class DebuggerProvider
 					throw new DebuggerProviderException(BridgeErrorCodes.MemoryReadFailed, $"Failed to read unicode string memory at 0x{resolvedAddr:X16}.");
 				}
 			}
-			else if (requestedType == "utf8_string" || requestedType == "utf8")
+			else if (requestedType == "utf8_string" || requestedType == "utf8" || requestedType == "cstring")
 			{
 				var maxLen = Clamp(request.Length ?? 256, 1, 4096);
 				var raw = ReadRawMemoryBytesInternal(dte, debugger, resolvedAddr, maxLen, out readSource);

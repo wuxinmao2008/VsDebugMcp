@@ -38,7 +38,8 @@ var controlServer = new HostControlServer(options, registry, shutdown.Cancel);
 var bridgeService = new BridgeService(options, registry);
 var diagnosticService = new DiagnosticReportService(bridgeService, registry);
 var memorySearchService = new MemorySearchService(bridgeService);
-var tools = new McpTools(bridgeService, diagnosticService, memorySearchService);
+var clrDiagnosticsService = new ClrDiagnosticsService(bridgeService);
+var tools = new McpTools(bridgeService, diagnosticService, memorySearchService, clrDiagnosticsService);
 
 var builder = WebApplication.CreateBuilder();
 builder.Logging.ClearProviders();

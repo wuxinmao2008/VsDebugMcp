@@ -2620,6 +2620,232 @@ public sealed class DebuggerGetCrashSummaryResponse
 
     [DataMember(Name = "warnings", Order = 15)]
     public List<BridgeWarning> Warnings { get; set; } = new();
+
+    [DataMember(Name = "hasException", Order = 16)]
+    public bool HasException { get; set; } = true;
+
+    [DataMember(Name = "summaryKind", Order = 17, EmitDefaultValue = false)]
+    public string? SummaryKind { get; set; }
+
+    [DataMember(Name = "uiOrBlockingThreads", Order = 18, EmitDefaultValue = false)]
+    public List<BlockingThreadSummary>? UiOrBlockingThreads { get; set; }
+
+    [DataMember(Name = "symbolLoadSummary", Order = 19, EmitDefaultValue = false)]
+    public ModuleSymbolLoadSummary? SymbolLoadSummary { get; set; }
+
+    [DataMember(Name = "managedExceptions", Order = 20, EmitDefaultValue = false)]
+    public List<ManagedExceptionSummary>? ManagedExceptions { get; set; }
+}
+
+[DataContract]
+public sealed class BlockingThreadSummary
+{
+    [DataMember(Name = "threadId", Order = 1)]
+    public int ThreadId { get; set; }
+
+    [DataMember(Name = "threadName", Order = 2, EmitDefaultValue = false)]
+    public string? ThreadName { get; set; }
+
+    [DataMember(Name = "category", Order = 3)]
+    public string Category { get; set; } = string.Empty;
+
+    [DataMember(Name = "matchedFrame", Order = 4)]
+    public string MatchedFrame { get; set; } = string.Empty;
+
+    [DataMember(Name = "topFrames", Order = 5)]
+    public List<string> TopFrames { get; set; } = new();
+}
+
+[DataContract]
+public sealed class ModuleSymbolLoadSummary
+{
+    [DataMember(Name = "totalUserModules", Order = 1)]
+    public int TotalUserModules { get; set; }
+
+    [DataMember(Name = "loadedUserModules", Order = 2)]
+    public int LoadedUserModules { get; set; }
+
+    [DataMember(Name = "missingOrMismatchedUserModules", Order = 3)]
+    public int MissingOrMismatchedUserModules { get; set; }
+
+    [DataMember(Name = "missingModules", Order = 4, EmitDefaultValue = false)]
+    public List<string>? MissingModules { get; set; }
+}
+
+[DataContract]
+public sealed class ManagedExceptionSummary
+{
+    [DataMember(Name = "address", Order = 1)]
+    public string Address { get; set; } = string.Empty;
+
+    [DataMember(Name = "typeName", Order = 2)]
+    public string TypeName { get; set; } = string.Empty;
+
+    [DataMember(Name = "message", Order = 3, EmitDefaultValue = false)]
+    public string? Message { get; set; }
+
+    [DataMember(Name = "hResult", Order = 4, EmitDefaultValue = false)]
+    public string? HResult { get; set; }
+
+    [DataMember(Name = "threadId", Order = 5, EmitDefaultValue = false)]
+    public int? ThreadId { get; set; }
+
+    [DataMember(Name = "stackTrace", Order = 6, EmitDefaultValue = false)]
+    public List<string>? StackTrace { get; set; }
+}
+
+[DataContract]
+public sealed class ClrDumpExceptionsResponse
+{
+    [DataMember(Name = "vsInstanceId", Order = 1)]
+    public string VsInstanceId { get; set; } = string.Empty;
+
+    [DataMember(Name = "source", Order = 2)]
+    public string Source { get; set; } = string.Empty;
+
+    [DataMember(Name = "clrVersion", Order = 3, EmitDefaultValue = false)]
+    public string? ClrVersion { get; set; }
+
+    [DataMember(Name = "totalFound", Order = 4)]
+    public int TotalFound { get; set; }
+
+    [DataMember(Name = "truncated", Order = 5)]
+    public bool Truncated { get; set; }
+
+    [DataMember(Name = "exceptions", Order = 6)]
+    public List<ManagedExceptionSummary> Exceptions { get; set; } = new();
+
+    [DataMember(Name = "warnings", Order = 7)]
+    public List<BridgeWarning> Warnings { get; set; } = new();
+}
+
+[DataContract]
+public sealed class ClrFieldInfo
+{
+    [DataMember(Name = "name", Order = 1)]
+    public string Name { get; set; } = string.Empty;
+
+    [DataMember(Name = "typeName", Order = 2)]
+    public string TypeName { get; set; } = string.Empty;
+
+    [DataMember(Name = "value", Order = 3, EmitDefaultValue = false)]
+    public string? Value { get; set; }
+
+    [DataMember(Name = "objectAddress", Order = 4, EmitDefaultValue = false)]
+    public string? ObjectAddress { get; set; }
+}
+
+[DataContract]
+public sealed class ClrDumpObjectResponse
+{
+    [DataMember(Name = "vsInstanceId", Order = 1)]
+    public string VsInstanceId { get; set; } = string.Empty;
+
+    [DataMember(Name = "source", Order = 2)]
+    public string Source { get; set; } = string.Empty;
+
+    [DataMember(Name = "address", Order = 3)]
+    public string Address { get; set; } = string.Empty;
+
+    [DataMember(Name = "typeName", Order = 4)]
+    public string TypeName { get; set; } = string.Empty;
+
+    [DataMember(Name = "methodTable", Order = 5, EmitDefaultValue = false)]
+    public string? MethodTable { get; set; }
+
+    [DataMember(Name = "size", Order = 6)]
+    public ulong Size { get; set; }
+
+    [DataMember(Name = "stringValue", Order = 7, EmitDefaultValue = false)]
+    public string? StringValue { get; set; }
+
+    [DataMember(Name = "arrayLength", Order = 8, EmitDefaultValue = false)]
+    public int? ArrayLength { get; set; }
+
+    [DataMember(Name = "fields", Order = 9)]
+    public List<ClrFieldInfo> Fields { get; set; } = new();
+
+    [DataMember(Name = "warnings", Order = 10)]
+    public List<BridgeWarning> Warnings { get; set; } = new();
+}
+
+[DataContract]
+public sealed class ClrHeapTypeStat
+{
+    [DataMember(Name = "typeName", Order = 1)]
+    public string TypeName { get; set; } = string.Empty;
+
+    [DataMember(Name = "methodTable", Order = 2)]
+    public string MethodTable { get; set; } = string.Empty;
+
+    [DataMember(Name = "count", Order = 3)]
+    public long Count { get; set; }
+
+    [DataMember(Name = "totalSize", Order = 4)]
+    public ulong TotalSize { get; set; }
+}
+
+[DataContract]
+public sealed class ClrDumpHeapStatsResponse
+{
+    [DataMember(Name = "vsInstanceId", Order = 1)]
+    public string VsInstanceId { get; set; } = string.Empty;
+
+    [DataMember(Name = "source", Order = 2)]
+    public string Source { get; set; } = string.Empty;
+
+    [DataMember(Name = "clrVersion", Order = 3, EmitDefaultValue = false)]
+    public string? ClrVersion { get; set; }
+
+    [DataMember(Name = "totalObjects", Order = 4)]
+    public long TotalObjects { get; set; }
+
+    [DataMember(Name = "totalBytes", Order = 5)]
+    public ulong TotalBytes { get; set; }
+
+    [DataMember(Name = "types", Order = 6)]
+    public List<ClrHeapTypeStat> Types { get; set; } = new();
+
+    [DataMember(Name = "warnings", Order = 7)]
+    public List<BridgeWarning> Warnings { get; set; } = new();
+}
+
+[DataContract]
+public sealed class ClrGcHandleEntry
+{
+    [DataMember(Name = "handleAddress", Order = 1)]
+    public string HandleAddress { get; set; } = string.Empty;
+
+    [DataMember(Name = "handleKind", Order = 2)]
+    public string HandleKind { get; set; } = string.Empty;
+
+    [DataMember(Name = "objectAddress", Order = 3)]
+    public string ObjectAddress { get; set; } = string.Empty;
+
+    [DataMember(Name = "typeName", Order = 4, EmitDefaultValue = false)]
+    public string? TypeName { get; set; }
+}
+
+[DataContract]
+public sealed class ClrGcHandlesResponse
+{
+    [DataMember(Name = "vsInstanceId", Order = 1)]
+    public string VsInstanceId { get; set; } = string.Empty;
+
+    [DataMember(Name = "source", Order = 2)]
+    public string Source { get; set; } = string.Empty;
+
+    [DataMember(Name = "totalMatched", Order = 3)]
+    public int TotalMatched { get; set; }
+
+    [DataMember(Name = "truncated", Order = 4)]
+    public bool Truncated { get; set; }
+
+    [DataMember(Name = "handles", Order = 5)]
+    public List<ClrGcHandleEntry> Handles { get; set; } = new();
+
+    [DataMember(Name = "warnings", Order = 6)]
+    public List<BridgeWarning> Warnings { get; set; } = new();
 }
 
 [DataContract]

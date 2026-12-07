@@ -322,14 +322,14 @@ public sealed class McpToolSchemaTests
     }
 
     [Fact]
-    public void Exactly64ToolsAreRegisteredOnMcpTools()
+    public void Exactly68ToolsAreRegisteredOnMcpTools()
     {
         var toolMethods = typeof(McpTools)
             .GetMethods(BindingFlags.Instance | BindingFlags.Public)
             .Where(m => m.GetCustomAttribute<ModelContextProtocol.Server.McpServerToolAttribute>() != null)
             .ToList();
 
-        Assert.Equal(64, toolMethods.Count);
+        Assert.Equal(68, toolMethods.Count);
     }
 
     [Theory]
@@ -342,6 +342,13 @@ public sealed class McpToolSchemaTests
     [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "timeoutMs")]
     [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "alignment")]
     [InlineData(nameof(McpTools.DebuggerSearchMemoryAsync), "vsInstanceId")]
+    [InlineData(nameof(McpTools.ClrDumpExceptionsAsync), "maxResults")]
+    [InlineData(nameof(McpTools.ClrDumpObjectAsync), "vsInstanceId")]
+    [InlineData(nameof(McpTools.ClrDumpHeapStatsAsync), "typeFilter")]
+    [InlineData(nameof(McpTools.ClrDumpHeapStatsAsync), "topN")]
+    [InlineData(nameof(McpTools.ClrGcHandlesAsync), "handleKind")]
+    [InlineData(nameof(McpTools.ClrGcHandlesAsync), "typeFilter")]
+    [InlineData(nameof(McpTools.ClrGcHandlesAsync), "maxResults")]
     public void NewDumpDiagnosticsParametersAreOptional(string methodName, string parameterName)
     {
         var method = typeof(McpTools).GetMethod(methodName, BindingFlags.Instance | BindingFlags.Public);
